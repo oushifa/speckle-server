@@ -1243,6 +1243,44 @@ const getSafetyMeasureId = (instance: FlowListItem) => {
   return null
 }
 
+const BOQ_REVIEW_FORM_TABLES = new Set([
+  'boq_review_records',
+  'boq_reviews',
+  'boq_review'
+])
+
+const getBoqReviewTarget = (
+  instance: FlowListItem
+): { recordId: string; kind: 'review' | 'change' | null } | null => {
+  if (instance.resourceType === 'MODEL') return null
+
+  const rawKind = instance.formData?.kind
+  const kind = rawKind === 'change' || rawKind === 'review' ? rawKind : null
+
+  const formTable =
+    typeof instance.formData?.formTable === 'string'
+      ? instance.formData.formTable
+      : null
+  const formId =
+    typeof instance.formData?.formId === 'string' ? instance.formData.formId : null
+  if (formTable && BOQ_REVIEW_FORM_TABLES.has(formTable) && formId) {
+    return { recordId: formId, kind }
+  }
+
+  const resourceId =
+    typeof instance.resourceId === 'string' ? instance.resourceId : null
+  if (resourceId) {
+    for (const table of BOQ_REVIEW_FORM_TABLES) {
+      if (resourceId.startsWith(`${table}:`)) {
+        const recordId = resourceId.slice(table.length + 1).trim()
+        if (recordId) return { recordId, kind }
+      }
+    }
+  }
+
+  return null
+}
+
 const openInstanceDrawer = (instance: FlowListItem) => {
   const monthlyMeasurementId = getMonthlyMeasurementId(instance)
   if (monthlyMeasurementId) {
@@ -1268,6 +1306,26 @@ const openInstanceDrawer = (instance: FlowListItem) => {
     }
     void navigateTo(
       `/projects/${instance.projectId}/work-valuation/safety-measure/${safetyMeasureId}?mode=edit`
+    )
+    return
+  }
+
+  const boqReviewTarget = getBoqReviewTarget(instance)
+  if (boqReviewTarget) {
+    const targetProjectId = instance.projectId || projectId.value
+    if (!targetProjectId) {
+      notify(
+        '流程打开失败',
+        '未找到复核工程量/签证变更详情数据',
+        ToastNotificationType.Warning
+      )
+      return
+    }
+    const query = boqReviewTarget.kind
+      ? `kind=${boqReviewTarget.kind}&mode=edit`
+      : 'mode=edit'
+    void navigateTo(
+      `/projects/${targetProjectId}/work-valuation/boq-review/${boqReviewTarget.recordId}?${query}`
     )
     return
   }

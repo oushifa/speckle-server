@@ -1,10 +1,7 @@
 import { json } from 'express'
 import type { Request, Response, Router } from 'express'
 import { authMiddlewareCreator } from '@/modules/shared/middleware'
-import {
-  streamReadPermissionsPipelineFactory,
-  streamWritePermissionsPipelineFactory
-} from '@/modules/shared/authz'
+import { streamReadPermissionsPipelineFactory } from '@/modules/shared/authz'
 import { getStreamFactory } from '@/modules/core/repositories/streams'
 import { getProjectDbClient } from '@/modules/multiregion/utils/dbSelector'
 import { db } from '@/db/knex'
@@ -367,7 +364,7 @@ export const registerBoqReviewRoutes = (app: Router): void => {
     '/api/v1/projects/:projectId/boq/reviews',
     json({ limit: '10mb' }),
     authMiddlewareCreator(
-      streamWritePermissionsPipelineFactory({
+      streamReadPermissionsPipelineFactory({
         getStream
       })
     ),
@@ -521,7 +518,7 @@ export const registerBoqReviewRoutes = (app: Router): void => {
     '/api/v1/projects/:projectId/boq/reviews/:recordId',
     json({ limit: '10mb' }),
     authMiddlewareCreator(
-      streamWritePermissionsPipelineFactory({
+      streamReadPermissionsPipelineFactory({
         getStream
       })
     ),
@@ -630,7 +627,7 @@ export const registerBoqReviewRoutes = (app: Router): void => {
   app.delete(
     '/api/v1/projects/:projectId/boq/reviews/:recordId',
     authMiddlewareCreator(
-      streamWritePermissionsPipelineFactory({
+      streamReadPermissionsPipelineFactory({
         getStream
       })
     ),
@@ -703,7 +700,7 @@ export const registerBoqReviewRoutes = (app: Router): void => {
     '/api/v1/projects/:projectId/boq/reviews/:recordId/submit',
     json({ limit: '10mb' }),
     authMiddlewareCreator(
-      streamWritePermissionsPipelineFactory({
+      streamReadPermissionsPipelineFactory({
         getStream
       })
     ),
@@ -920,7 +917,7 @@ export const registerBoqReviewRoutes = (app: Router): void => {
     '/api/v1/projects/:projectId/boq/reviews/:recordId/approve',
     json({ limit: '10mb' }),
     authMiddlewareCreator(
-      streamWritePermissionsPipelineFactory({
+      streamReadPermissionsPipelineFactory({
         getStream
       })
     ),
@@ -1029,7 +1026,7 @@ export const registerBoqReviewRoutes = (app: Router): void => {
     '/api/v1/projects/:projectId/boq/reviews/:recordId/return',
     json({ limit: '10mb' }),
     authMiddlewareCreator(
-      streamWritePermissionsPipelineFactory({
+      streamReadPermissionsPipelineFactory({
         getStream
       })
     ),
