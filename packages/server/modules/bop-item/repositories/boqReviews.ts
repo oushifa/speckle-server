@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-redundant-type-constituents */
 import type { Knex } from 'knex'
 import cryptoRandomString from 'crypto-random-string'
 import dayjs from 'dayjs'
@@ -113,6 +114,7 @@ export type BoqReviewRecordSummaryDto = {
   currentStep: number | null
   currentStepName: string
   currentStepApprovers: string[]
+  currentStepApproverIds: string[]
   currentStage: BoqReviewStage
   approvalChain: BoqReviewStepChainItem[]
   rows: BoqReviewRowDto[]
@@ -427,7 +429,8 @@ function buildStepChainAndActions(params: {
       actions: [] as BoqReviewActionItem[],
       currentStep: null as number | null,
       currentStepName: '',
-      currentStepApprovers: [] as string[]
+      currentStepApprovers: [] as string[],
+      currentStepApproverIds: [] as string[]
     }
   }
 
@@ -474,6 +477,7 @@ function buildStepChainAndActions(params: {
   const currentStep = pendingStep ? pendingStep.stepIndex : null
   const currentStepName = pendingStep ? pendingStep.name : ''
   const currentStepApprovers = pendingStep ? pendingStep.approverNames : []
+  const currentStepApproverIds = pendingStep ? pendingStep.approverIds : []
 
   const rawActions = actionsByInstanceId.get(instanceId) || []
   const actions: BoqReviewActionItem[] = rawActions.map((a) => {
@@ -500,7 +504,8 @@ function buildStepChainAndActions(params: {
     actions,
     currentStep,
     currentStepName,
-    currentStepApprovers
+    currentStepApprovers,
+    currentStepApproverIds
   }
 }
 
@@ -613,13 +618,18 @@ export const listBoqReviewRecordsFactory =
         binding?.status
       )
 
-      const { steps, currentStep, currentStepName, currentStepApprovers } =
-        buildStepChainAndActions({
-          instanceId: flowInstanceId,
-          stepsByInstanceId: wfCtx.stepsByInstanceId,
-          actionsByInstanceId: wfCtx.actionsByInstanceId,
-          userById: wfCtx.userById
-        })
+      const {
+        steps,
+        currentStep,
+        currentStepName,
+        currentStepApprovers,
+        currentStepApproverIds
+      } = buildStepChainAndActions({
+        instanceId: flowInstanceId,
+        stepsByInstanceId: wfCtx.stepsByInstanceId,
+        actionsByInstanceId: wfCtx.actionsByInstanceId,
+        userById: wfCtx.userById
+      })
 
       const currentStage = resolveStageFromStepName(
         approveStatus,
@@ -649,6 +659,7 @@ export const listBoqReviewRecordsFactory =
         currentStep,
         currentStepName,
         currentStepApprovers,
+        currentStepApproverIds,
         currentStage,
         approvalChain: steps.filter((s) => s.stepIndex > 0),
         rows,
@@ -711,13 +722,19 @@ export const getBoqReviewRecordDetailFactory =
       : null
     const approveStatus = mapEffectiveApproveStatus(rec.approveStatus, binding?.status)
 
-    const { steps, actions, currentStep, currentStepName, currentStepApprovers } =
-      buildStepChainAndActions({
-        instanceId: flowInstanceId,
-        stepsByInstanceId: wfCtx.stepsByInstanceId,
-        actionsByInstanceId: wfCtx.actionsByInstanceId,
-        userById: wfCtx.userById
-      })
+    const {
+      steps,
+      actions,
+      currentStep,
+      currentStepName,
+      currentStepApprovers,
+      currentStepApproverIds
+    } = buildStepChainAndActions({
+      instanceId: flowInstanceId,
+      stepsByInstanceId: wfCtx.stepsByInstanceId,
+      actionsByInstanceId: wfCtx.actionsByInstanceId,
+      userById: wfCtx.userById
+    })
 
     const currentStage = resolveStageFromStepName(
       approveStatus,
@@ -747,6 +764,7 @@ export const getBoqReviewRecordDetailFactory =
       currentStep,
       currentStepName,
       currentStepApprovers,
+      currentStepApproverIds,
       currentStage,
       approvalChain: steps.filter((s) => s.stepIndex > 0),
       rows,

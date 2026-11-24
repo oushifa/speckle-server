@@ -4,7 +4,6 @@ import { useAuthCookie } from '~~/lib/auth/composables/auth'
 import {
   deleteBlob,
   downloadBlobWithAuth,
-  downloadBlobWithUrl,
   getBlobUrl,
   isSuccessfullyUploaded,
   uploadFiles
@@ -38,9 +37,33 @@ export function useFileUpload() {
   }
 }
 
+export type DownloadableAttachment = {
+  blobId?: string | null
+  url?: string | null
+  name?: string | null
+}
+
 export function useFileDownload() {
   const token = useAuthCookie()
   const apiOrigin = useApiOrigin()
+
+  const triggerAnchorDownload = (params: {
+    href: string
+    fileName: string
+    newTab?: boolean
+  }) => {
+    const dlAnchor = document.createElement('a')
+    dlAnchor.href = params.href
+    dlAnchor.download = params.fileName
+    if (params.newTab) {
+      dlAnchor.target = '_blank'
+      dlAnchor.rel = 'noopener noreferrer'
+    }
+    dlAnchor.style.display = 'none'
+    document.body.appendChild(dlAnchor)
+    dlAnchor.click()
+    dlAnchor.remove()
+  }
 
   return {
     download: (params: { blobId: string; fileName: string; projectId: string }) =>
@@ -51,6 +74,75 @@ export function useFileDownload() {
         token: token.value || undefined,
         apiOrigin
       }),
+    downloadAll: async (params: {
+      attachments: DownloadableAttachment[]
+      projectId: string
+      delayMs?: number
+    }) => {
+      const valid = params.attachments.filter((att) =>
+        Boolean(att.blobId?.trim() || att.url?.trim())
+      )
+      const failed: Array<{ name: string; error: string }> = []
+      if (valid.length === 0) {
+        return { total: 0, successCount: 0, failed }
+      }
+
+      let successCount = 0
+      const delay = params.delayMs ?? 250
+
+      for (let i = 0; i < valid.length; i++) {
+        const att = valid[i]
+        const blobId = att.blobId?.trim()
+        const url = att.url?.trim()
+        const fileName =
+          (att.name && String(att.name).trim()) ||
+          (att.blobId ? String(att.blobId) : `附件-${i + 1}`)
+
+        try {
+          if (blobId) {
+            await downloadBlobWithAuth({
+              blobId,
+              fileName,
+              principal: { streamId: params.projectId },
+              token: token.value || undefined,
+              apiOrigin
+            })
+          } else if (url) {
+            let res: Response | null = null
+            try {
+              res = await fetch(url, {
+                headers: token.value ? { Authorization: `Bearer ${token.value}` } : {}
+              })
+            } catch {
+              // Fall back to direct anchor download when fetch fails (e.g. CORS/network)
+              triggerAnchorDownload({ href: url, fileName, newTab: true })
+            }
+
+            if (res) {
+              if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`)
+              }
+              const blob = await res.blob()
+              const objectUrl = URL.createObjectURL(blob)
+              triggerAnchorDownload({ href: objectUrl, fileName })
+              window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+            }
+          }
+          successCount++
+        } catch (err) {
+          failed.push({
+            name: fileName,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        }
+
+        if (i < valid.length - 1 && delay > 0) {
+          await new Promise((resolve) => window.setTimeout(resolve, delay))
+        }
+      }
+
+      return { total: valid.length, successCount, failed }
+    },
     getBlobUrl: (params: { blobId: string; projectId: string }) =>
       getBlobUrl({
         blobId: params.blobId,

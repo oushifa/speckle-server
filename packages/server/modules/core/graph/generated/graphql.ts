@@ -491,6 +491,8 @@ export const ApprovalFlowActionType = {
   Reactivated: 'REACTIVATED',
   Rejected: 'REJECTED',
   ResetToUnsubmitted: 'RESET_TO_UNSUBMITTED',
+  ReturnedToStart: 'RETURNED_TO_START',
+  ReturnedToStep: 'RETURNED_TO_STEP',
   Started: 'STARTED',
   StepApproved: 'STEP_APPROVED',
   TimeoutRejected: 'TIMEOUT_REJECTED',
@@ -647,7 +649,8 @@ export const ApprovalFlowStatus = {
   Approved: 'APPROVED',
   Canceled: 'CANCELED',
   Pending: 'PENDING',
-  Rejected: 'REJECTED'
+  Rejected: 'REJECTED',
+  Returned: 'RETURNED'
 } as const;
 
 export type ApprovalFlowStatus = typeof ApprovalFlowStatus[keyof typeof ApprovalFlowStatus];

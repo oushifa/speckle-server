@@ -42,12 +42,40 @@
         >
           <div class="mb-6 flex flex-col gap-4">
             <div class="flex items-center justify-between gap-3">
-              <h2 class="text-lg font-bold text-slate-900">流程列表</h2>
-              <span
-                class="rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-600"
-              >
-                {{ projectTodoTotalCount }} 项
-              </span>
+              <h2 class="text-lg font-bold text-slate-900">
+                {{ todoTab === 'notification' ? '通知列表' : '流程列表' }}
+              </h2>
+              <div class="flex items-center gap-3">
+                <template v-if="todoTab === 'notification'">
+                  <span
+                    v-if="unreadNotificationCount > 0"
+                    class="rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-600"
+                  >
+                    {{ unreadNotificationCount }} 未读
+                  </span>
+                  <span
+                    v-else
+                    class="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600"
+                  >
+                    全部已读
+                  </span>
+                  <button
+                    v-if="unreadNotificationCount > 0"
+                    type="button"
+                    class="text-sm font-medium text-blue-600 transition-colors hover:text-blue-700"
+                    @click="openReadAllConfirm"
+                  >
+                    全部标为已读
+                  </button>
+                </template>
+                <template v-else>
+                  <span
+                    class="rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-600"
+                  >
+                    {{ projectTodoTotalCount }} 项
+                  </span>
+                </template>
+              </div>
             </div>
             <LazyLayoutTabsHorizontal
               :items="todoTabItems"
@@ -56,68 +84,145 @@
             />
           </div>
 
-          <div v-if="loadingTodos" class="text-sm text-slate-500">加载中...</div>
-          <div v-else-if="!projectTodoList.length" class="text-sm text-slate-500">
-            {{ activeTodoEmptyText }}
-          </div>
-          <div v-else class="space-y-4">
-            <div
-              v-for="todo in projectTodoList"
-              :key="todo.id"
-              class="flex cursor-pointer items-center justify-between rounded-lg border border-outline-3 bg-white p-4 transition-shadow hover:shadow-md"
-              role="button"
-              tabindex="0"
-              @click="openInstanceDrawer(todo)"
-              @keydown.enter="openInstanceDrawer(todo)"
-              @keydown.space.prevent="openInstanceDrawer(todo)"
-            >
-              <div class="flex items-start gap-4">
-                <div
-                  class="mt-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded bg-slate-100 text-slate-500"
-                >
-                  <DocumentTextIcon class="h-5 w-5" />
-                </div>
-                <div class="min-w-0">
-                  <h3 class="text-base font-semibold text-slate-900">
-                    {{ getFlowItemTitle(todo) }}
-                  </h3>
-                  <p
-                    v-if="todo.resourceType === 'MODEL'"
-                    class="mt-1 truncate text-xs text-slate-500"
-                  >
-                    {{ todo.project?.name || projectName || '-' }} -
-                    {{ todo.model?.name || '-' }}
-                  </p>
-                  <div
-                    class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500"
-                  >
-                    <span class="flex items-center gap-1">
-                      <DocumentTextIcon class="h-3.5 w-3.5" />
-                      流程名称: {{ todo.definition?.name || '-' }}
-                    </span>
-                    <span class="flex items-center gap-1">
-                      <UserIcon class="h-3 w-3" />
-                      发起人: {{ todo.createdByUser?.name || '-' }}
-                    </span>
-                    <span class="flex items-center gap-1">
-                      <ClockIcon class="h-3 w-3" />
-                      发起时间: {{ formatUpdateTime(todo.createdAt) }}
-                    </span>
-                    <span class="flex items-center gap-1">
-                      <EyeIcon class="h-3 w-3" />
-                      当前审核人: {{ getCurrentApprovers(todo) }}
-                    </span>
+          <template v-if="todoTab === 'notification'">
+            <div v-if="notificationsLoading" class="text-sm text-slate-500">
+              加载中...
+            </div>
+            <div v-else-if="!notifications.length" class="text-sm text-slate-500">
+              {{ activeTodoEmptyText }}
+            </div>
+            <div v-else class="space-y-3">
+              <div
+                v-for="item in notifications"
+                :key="item.id"
+                class="flex cursor-pointer items-start justify-between rounded-lg border border-outline-3 bg-white p-4 transition-all hover:shadow-md"
+                :class="{ 'bg-slate-50/60 opacity-80': item.isRead }"
+                role="button"
+                tabindex="0"
+                @click="handleNotificationClick(item)"
+                @keydown.enter="handleNotificationClick(item)"
+                @keydown.space.prevent="handleNotificationClick(item)"
+              >
+                <div class="flex min-w-0 flex-1 items-start gap-3.5">
+                  <div class="mt-1 flex flex-shrink-0 items-center justify-center">
+                    <span
+                      v-if="!item.isRead"
+                      class="h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-red-100"
+                      title="未读"
+                    />
+                    <span
+                      v-else
+                      class="h-2.5 w-2.5 rounded-full bg-slate-300"
+                      title="已读"
+                    />
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <h3
+                        class="truncate text-base"
+                        :class="
+                          item.isRead
+                            ? 'font-medium text-slate-700'
+                            : 'font-bold text-slate-900'
+                        "
+                      >
+                        {{ item.title }}
+                      </h3>
+                      <span
+                        v-if="item.projectName"
+                        class="shrink-0 rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700"
+                      >
+                        {{ item.projectName }}
+                      </span>
+                    </div>
+                    <p class="mt-1 line-clamp-2 text-sm text-slate-600">
+                      {{ item.content }}
+                    </p>
+                    <div class="mt-2 flex items-center gap-4 text-xs text-slate-400">
+                      <span class="flex items-center gap-1">
+                        <ClockIcon class="h-3.5 w-3.5" />
+                        {{ formatUpdateTime(item.createdAt) }}
+                      </span>
+                      <span v-if="!item.isRead" class="font-medium text-red-500">
+                        未读
+                      </span>
+                      <span v-else class="text-slate-400">已读</span>
+                    </div>
                   </div>
                 </div>
+                <div
+                  class="ml-3 mt-1 flex shrink-0 items-center text-slate-400 hover:text-blue-600"
+                >
+                  <ArrowRightIcon class="h-4 w-4" />
+                </div>
               </div>
-              <span
-                class="shrink-0 rounded px-2.5 py-1 text-xs font-medium"
-                :class="getFlowStatusClass(todo.status)"
-              >
-                {{ formatFlowStatusLabel(todo.status) }}
-              </span>
             </div>
-          </div>
+          </template>
+
+          <template v-else>
+            <div v-if="loadingTodos" class="text-sm text-slate-500">加载中...</div>
+            <div v-else-if="!projectTodoList.length" class="text-sm text-slate-500">
+              {{ activeTodoEmptyText }}
+            </div>
+            <div v-else class="space-y-4">
+              <div
+                v-for="todo in projectTodoList"
+                :key="todo.id"
+                class="flex cursor-pointer items-center justify-between rounded-lg border border-outline-3 bg-white p-4 transition-shadow hover:shadow-md"
+                role="button"
+                tabindex="0"
+                @click="openInstanceDrawer(todo)"
+                @keydown.enter="openInstanceDrawer(todo)"
+                @keydown.space.prevent="openInstanceDrawer(todo)"
+              >
+                <div class="flex items-start gap-4">
+                  <div
+                    class="mt-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded bg-slate-100 text-slate-500"
+                  >
+                    <DocumentTextIcon class="h-5 w-5" />
+                  </div>
+                  <div class="min-w-0">
+                    <h3 class="text-base font-semibold text-slate-900">
+                      {{ getFlowItemTitle(todo) }}
+                    </h3>
+                    <p
+                      v-if="todo.resourceType === 'MODEL'"
+                      class="mt-1 truncate text-xs text-slate-500"
+                    >
+                      {{ todo.project?.name || projectName || '-' }} -
+                      {{ todo.model?.name || '-' }}
+                    </p>
+                    <div
+                      class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500"
+                    >
+                      <span class="flex items-center gap-1">
+                        <DocumentTextIcon class="h-3.5 w-3.5" />
+                        流程名称: {{ todo.definition?.name || '-' }}
+                      </span>
+                      <span class="flex items-center gap-1">
+                        <UserIcon class="h-3 w-3" />
+                        发起人: {{ todo.createdByUser?.name || '-' }}
+                      </span>
+                      <span class="flex items-center gap-1">
+                        <ClockIcon class="h-3 w-3" />
+                        发起时间: {{ formatUpdateTime(todo.createdAt) }}
+                      </span>
+                      <span class="flex items-center gap-1">
+                        <EyeIcon class="h-3 w-3" />
+                        当前审核人: {{ getCurrentApprovers(todo) }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <span
+                  class="shrink-0 rounded px-2.5 py-1 text-xs font-medium"
+                  :class="getFlowStatusClass(todo.status)"
+                >
+                  {{ formatFlowStatusLabel(todo.status) }}
+                </span>
+              </div>
+            </div>
+          </template>
         </div>
 
         <div
@@ -391,6 +496,16 @@
           />
         </div>
       </CommonConfirmDialog>
+
+      <CommonConfirmDialog
+        v-model:open="isReadAllConfirmOpen"
+        title="全部标为已读"
+        text="确定要将当前项目的所有未读通知标记为已读吗？"
+        confirm-text="确认标记"
+        :loading="markingAllRead"
+        :close-on-confirm="false"
+        @confirm="onConfirmReadAll"
+      />
     </div>
   </div>
 </template>
@@ -414,6 +529,7 @@ import { useApolloClient } from '@vue/apollo-composable'
 import type { TypedDocumentNode } from '@apollo/client/core'
 import { graphql } from '~~/lib/common/generated/gql'
 import { useActiveUser } from '~~/lib/auth/composables/activeUser'
+import { useAuthCookie } from '~~/lib/auth/composables/auth'
 import { ToastNotificationType, useGlobalToast } from '~~/lib/common/composables/toast'
 import type { ProjectPageProjectFragment } from '~/lib/common/generated/gql/graphql'
 import FlowOpButtons from '~/components/flow/FlowOpButtons.vue'
@@ -465,8 +581,24 @@ type WorkbenchMetricKey =
 type FlowReviewAction = 'approve' | 'reject' | 'cancel'
 type FlowDetailTab = 'logs' | 'diagram'
 type FlowOpActionKey = 'approve' | 'rollback' | 'reject' | 'cancel'
-type WorkbenchFlowTab = 'pending' | 'initiated' | 'handled'
-type WorkbenchFlowTabItem = { id: WorkbenchFlowTab; title: string }
+type WorkbenchFlowTab = 'pending' | 'initiated' | 'handled' | 'notification'
+type WorkbenchFlowTabItem = {
+  id: WorkbenchFlowTab
+  title: string
+  count?: number
+}
+type NotificationItem = {
+  id: string
+  userId: string
+  projectId: string
+  title: string
+  content: string
+  targetUrl: string
+  isRead: boolean
+  createdAt: string
+  updatedAt: string
+  projectName?: string
+}
 
 const metricCards: Array<{
   key: WorkbenchMetricKey
@@ -561,6 +693,7 @@ const cancelFlowMutation = graphql(`
 const apollo = useApolloClient().client
 const { triggerNotification } = useGlobalToast()
 const { userId } = useActiveUser()
+const authToken = useAuthCookie()
 const apiOrigin = useApiOrigin()
 const route = useRoute()
 const props = defineProps<{
@@ -599,27 +732,40 @@ const selectedInstance = ref<FlowListItem | null>(null)
 const titleFieldValue = ref<unknown>('')
 const detailTab = ref<FlowDetailTab>('logs')
 const reviewComment = ref('')
+const notifications = ref<NotificationItem[]>([])
+const unreadNotificationCount = ref(0)
+const notificationsLoading = ref(false)
+const isReadAllConfirmOpen = ref(false)
+const markingAllRead = ref(false)
 const layoutTabs = [
   { id: 'logs' as FlowDetailTab, title: '流程日志' },
   { id: 'diagram' as FlowDetailTab, title: '流程图' }
 ]
 
 const todoTab = ref<WorkbenchFlowTab>('pending')
-const todoTabItems: WorkbenchFlowTabItem[] = [
+const todoTabItems = computed<WorkbenchFlowTabItem[]>(() => [
   { id: 'pending', title: '待办' },
   { id: 'initiated', title: '我发起的' },
-  { id: 'handled', title: '我处理的' }
-]
+  { id: 'handled', title: '我处理的' },
+  {
+    id: 'notification',
+    title: '我的通知',
+    count: unreadNotificationCount.value > 0 ? unreadNotificationCount.value : undefined
+  }
+])
 
 const activeTodoTabItem = computed(
-  () => todoTabItems.find((item) => item.id === todoTab.value) || todoTabItems[0]
+  () =>
+    todoTabItems.value.find((item) => item.id === todoTab.value) ||
+    todoTabItems.value[0]
 )
 
 const activeTodoEmptyText = computed(() => {
   const emptyTextMap: Record<WorkbenchFlowTab, string> = {
     pending: '暂无待办',
     initiated: '暂无我发起的流程',
-    handled: '暂无我处理的流程'
+    handled: '暂无我处理的流程',
+    notification: '暂无通知'
   }
   return emptyTextMap[todoTab.value]
 })
@@ -755,6 +901,7 @@ const formatFlowStatusLabel = (status?: string | null) => {
     PENDING: '进行中',
     APPROVED: '已通过',
     REJECTED: '已驳回',
+    RETURNED: '已退回',
     CANCELED: '已取消',
     WAITING: '未开始'
   }
@@ -764,6 +911,7 @@ const formatFlowStatusLabel = (status?: string | null) => {
 
 const getFlowStatusClass = (status?: string | null) => {
   if (status === 'APPROVED') return 'bg-green-100 text-green-700'
+  if (status === 'RETURNED') return 'bg-amber-100 text-amber-700'
   if (status === 'REJECTED' || status === 'CANCELED') {
     return 'bg-red-100 text-red-700'
   }
@@ -790,7 +938,12 @@ const formatActionLabel = (action?: string | null) => {
     APPROVED: '流程结束',
     REJECTED: '驳回',
     CANCELED: '取消',
-    TIMEOUT_REJECTED: '超时驳回'
+    TIMEOUT_REJECTED: '超时驳回',
+    RETURNED_TO_START: '退回发起人',
+    RETURNED_TO_STEP: '退回指定步骤',
+    REACTIVATED: '重新激活',
+    RESET_TO_UNSUBMITTED: '重置未送审',
+    TRANSFERRED_ASSIGNEE: '转交待办'
   }
   if (!action) return '-'
   return actionMap[action] || action
@@ -810,17 +963,113 @@ const getStepTagClass = (status?: string | null) => {
   return 'bg-foundation-2 text-foreground-2'
 }
 
+const loadUnreadNotificationsCount = async (targetProjectId: string) => {
+  if (!targetProjectId) return
+  try {
+    const res = await $fetch<{ unreadCount?: number; count?: number }>(
+      `${apiOrigin}/api/v1/notifications/unread-count?projectId=${encodeURIComponent(
+        targetProjectId
+      )}`,
+      {
+        headers: authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {}
+      }
+    )
+    if (targetProjectId !== projectId.value) return
+    unreadNotificationCount.value = res.unreadCount ?? res.count ?? 0
+  } catch {
+    // ignore
+  }
+}
+
+const loadNotifications = async (targetProjectId: string) => {
+  if (!targetProjectId) return
+  notificationsLoading.value = true
+  try {
+    const res = await $fetch<{ items: NotificationItem[]; unreadCount: number }>(
+      `${apiOrigin}/api/v1/notifications?projectId=${encodeURIComponent(
+        targetProjectId
+      )}`,
+      {
+        headers: authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {}
+      }
+    )
+    if (targetProjectId !== projectId.value) return
+    notifications.value = res.items || []
+    unreadNotificationCount.value = res.unreadCount ?? 0
+  } catch {
+    if (targetProjectId !== projectId.value) return
+    notifications.value = []
+    unreadNotificationCount.value = 0
+  } finally {
+    if (targetProjectId === projectId.value || !projectId.value) {
+      notificationsLoading.value = false
+    }
+  }
+}
+
+const openReadAllConfirm = () => {
+  if (unreadNotificationCount.value <= 0) return
+  isReadAllConfirmOpen.value = true
+}
+
+const onConfirmReadAll = async () => {
+  const targetProjectId = projectId.value
+  if (!targetProjectId) return
+  markingAllRead.value = true
+  try {
+    await $fetch(
+      `${apiOrigin}/api/v1/notifications/read-all?projectId=${encodeURIComponent(
+        targetProjectId
+      )}`,
+      {
+        method: 'PUT',
+        headers: authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {}
+      }
+    )
+    notify('操作成功', '所有通知已全部标为已读', ToastNotificationType.Success)
+    isReadAllConfirmOpen.value = false
+    await loadNotifications(targetProjectId)
+  } catch (e) {
+    notify(
+      '操作失败',
+      (e as Error).message || '标记已读失败',
+      ToastNotificationType.Danger
+    )
+  } finally {
+    markingAllRead.value = false
+  }
+}
+
+const handleNotificationClick = async (item: NotificationItem) => {
+  if (!item.isRead) {
+    try {
+      await $fetch(`${apiOrigin}/api/v1/notifications/${item.id}/read`, {
+        method: 'PUT',
+        headers: authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {}
+      })
+      item.isRead = true
+      unreadNotificationCount.value = Math.max(0, unreadNotificationCount.value - 1)
+    } catch {
+      // ignore
+    }
+  }
+  if (item.targetUrl) {
+    await navigateTo(item.targetUrl)
+  }
+}
+
 const loadWorkbenchData = async (targetProjectId: string, token: number) => {
   if (!targetProjectId) return
   loadingTodos.value = true
   loadingUpdates.value = true
   try {
-    const scopeMap: Record<WorkbenchFlowTab, string> = {
+    const scopeMap: Record<'pending' | 'initiated' | 'handled', string> = {
       pending: 'TODO',
       initiated: 'INITIATED',
       handled: 'HANDLED'
     }
-    const targetScope = scopeMap[todoTab.value] || 'TODO'
+    const targetScope =
+      todoTab.value === 'notification' ? 'TODO' : scopeMap[todoTab.value] || 'TODO'
     const data = await $fetch<ProjectWorkbenchResponse>(
       `${apiOrigin}/api/v1/projects/${targetProjectId}/workbench`,
       {
@@ -1124,6 +1373,10 @@ watch(
       projectTodoTotalCount.value = 0
       recentUpdates.value = []
       totalReviewableModelCount.value = 0
+      notifications.value = []
+      unreadNotificationCount.value = 0
+      notificationsLoading.value = false
+      isReadAllConfirmOpen.value = false
       return
     }
     dashboardStats.value = {
@@ -1137,14 +1390,35 @@ watch(
     projectTodoTotalCount.value = 0
     recentUpdates.value = []
     totalReviewableModelCount.value = 0
-    await loadWorkbenchData(id, token)
+    notifications.value = []
+    unreadNotificationCount.value = 0
+    if (todoTab.value === 'notification') {
+      await Promise.all([loadWorkbenchData(id, token), loadNotifications(id)])
+    } else {
+      await Promise.all([
+        loadWorkbenchData(id, token),
+        loadUnreadNotificationsCount(id)
+      ])
+    }
   },
   { immediate: true }
 )
 
-watch(todoTab, async () => {
+watch(todoTab, async (tab) => {
   if (!projectId.value) return
+  if (tab === 'notification') {
+    await loadNotifications(projectId.value)
+    return
+  }
   const token = nextRefreshToken()
   await loadWorkbenchData(projectId.value, token)
 })
 </script>
+
+<style scoped>
+:deep([data-tab-id='notification'] .rounded-full) {
+  background-color: #ef4444 !important;
+  color: #ffffff !important;
+  font-weight: 600;
+}
+</style>

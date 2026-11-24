@@ -586,13 +586,28 @@
               multiple
               @change="handleRequestFileUpload"
             />
-            <button
-              v-if="isCurrentApprover"
-              class="px-3 py-1.5 text-xs font-semibold text-white rounded bg-blue-600 hover:bg-blue-700 transition-colors focus:outline-none"
-              @click="triggerRequestUpload"
-            >
-              上传新文件
-            </button>
+            <div class="flex items-center gap-2">
+              <FormButton
+                v-if="
+                  hasFunctionalPerm('monthly-valuation:download') &&
+                  paymentRequest.requestAttachments?.length
+                "
+                size="sm"
+                color="outline"
+                :loading="downloadingAllAttachments"
+                :disabled="downloadingAllAttachments"
+                @click="handleDownloadAllAttachments"
+              >
+                下载全部
+              </FormButton>
+              <button
+                v-if="isCurrentApprover"
+                class="px-3 py-1.5 text-xs font-semibold text-white rounded bg-blue-600 hover:bg-blue-700 transition-colors focus:outline-none"
+                @click="triggerRequestUpload"
+              >
+                上传新文件
+              </button>
+            </div>
           </div>
 
           <div
@@ -948,7 +963,7 @@ import {
 import dayjs from 'dayjs'
 import { useQuery } from '@vue/apollo-composable'
 import { gql } from '@apollo/client/core'
-import { LayoutDialog } from '@speckle/ui-components'
+import { FormButton, LayoutDialog } from '@speckle/ui-components'
 import AttachmentPreviewDialog from '~/components/projects/work-valuation/AttachmentPreviewDialog.vue'
 import { ToastNotificationType, useGlobalToast } from '~~/lib/common/composables/toast'
 import {
@@ -993,7 +1008,7 @@ const emit = defineEmits(['refetch'])
 const apiOrigin = useApiOrigin()
 const { userId, isAdmin } = useActiveUser()
 const { triggerNotification } = useGlobalToast()
-const { download: downloadBlobWithAuth } = useFileDownload()
+const { download: downloadBlobWithAuth, downloadAll } = useFileDownload()
 const { hasFunctionalPerm } = useCustomPermissions()
 
 const deleteConfirmOpen = ref(false)
@@ -1103,6 +1118,56 @@ const openAttachmentPreview = (attachment: { blobId: string; name?: string }) =>
 }
 const openAttachmentsDialog = () => {
   attachmentsDialogOpen.value = true
+}
+
+const downloadingAllAttachments = ref(false)
+const handleDownloadAllAttachments = async () => {
+  const list = paymentRequest.value.requestAttachments || []
+  if (!list.length) return
+  downloadingAllAttachments.value = true
+  try {
+    const res = await downloadAll({
+      attachments: list,
+      projectId: props.projectId
+    })
+    if (res.failed.length === 0 && res.successCount > 0) {
+      triggerNotification({
+        title: '下载完成',
+        description: `已成功触发下载 ${res.successCount} 个附件`,
+        type: ToastNotificationType.Success
+      })
+    } else if (res.failed.length > 0) {
+      triggerNotification({
+        title: res.successCount > 0 ? '部分附件下载失败' : '附件下载失败',
+        description:
+          res.successCount > 0
+            ? `成功 ${res.successCount} 个，失败 ${res.failed.length} 个：${res.failed
+                .map((f) => f.name)
+                .join('、')}`
+            : `共 ${res.failed.length} 个附件下载失败：${res.failed
+                .map((f) => f.name)
+                .join('、')}`,
+        type:
+          res.successCount > 0
+            ? ToastNotificationType.Warning
+            : ToastNotificationType.Danger
+      })
+    } else {
+      triggerNotification({
+        title: '暂无可下载附件',
+        description: '未找到有效的附件下载地址',
+        type: ToastNotificationType.Info
+      })
+    }
+  } catch (err) {
+    triggerNotification({
+      title: '附件下载失败',
+      description: err instanceof Error ? err.message : String(err),
+      type: ToastNotificationType.Danger
+    })
+  } finally {
+    downloadingAllAttachments.value = false
+  }
 }
 
 const isPrinting = ref(false)

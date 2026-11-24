@@ -293,7 +293,12 @@ const formatActionLabel = (action?: string | null) => {
     APPROVED: '流程结束',
     REJECTED: '驳回',
     CANCELED: '取消',
-    TIMEOUT_REJECTED: '超时驳回'
+    TIMEOUT_REJECTED: '超时驳回',
+    RETURNED_TO_START: '退回发起人',
+    RETURNED_TO_STEP: '退回指定步骤',
+    REACTIVATED: '重新激活',
+    RESET_TO_UNSUBMITTED: '重置未送审',
+    TRANSFERRED_ASSIGNEE: '转交待办'
   }
   if (!action) return '-'
   return actionMap[action] || action

@@ -54,6 +54,7 @@ export type {
 const SYNC_DEBOUNCE_MS = 500
 const SYNC_RETRY_DELAY_MS = 2000
 const START_STEP_INDEX = 0
+const TERMINAL_INSTANCE_STATUSES = new Set(['APPROVED', 'REJECTED', 'CANCELED'])
 
 const pendingSyncTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
@@ -85,7 +86,7 @@ type ApprovalFlowInstanceStepRow = {
 
 type UserRow = ExternalUserRow
 
-type InstanceSnapshot = {
+export type InstanceSnapshot = {
   instance: ApprovalFlowInstanceRow
   steps: ApprovalFlowInstanceStepRow[]
   projectName: string | null
@@ -93,13 +94,11 @@ type InstanceSnapshot = {
   flowName: string | null
   templateId: string | null
   /**
-   * Task ids for approvers that were once assigned to a step but got replaced by
-   * an admin transfer. They must still be removed from the unified work platform.
+   * 仅用于恢复上线前旧版转办动作中产生的历史审批人旧格式 taskId，以便清理存量残留待办。
    */
   historicalApproverTaskIds: string[]
   /**
-   * Task ids historically recorded in UnifiedWorkSyncRecords for this instance.
-   * Ensures that any task ever pushed or attempted is considered for removal.
+   * unified_work_sync_records 中为该实例记录过的 taskId（含存量旧格式），用于清理残留待办。
    */
   recordedTaskIds: string[]
 }
@@ -120,7 +119,9 @@ const toIsoString = (date: Date | null | undefined) => {
   return date.toISOString()
 }
 
-const buildTaskId = (instanceId: string, stepIndex: number, assigneeId: string) =>
+export const buildTaskId = (instanceId: string) => `SPK-${instanceId}`
+
+const buildLegacyTaskId = (instanceId: string, stepIndex: number, assigneeId: string) =>
   `SPK-${instanceId}-S${stepIndex}-${assigneeId}`
 
 const getFormResource = (resourceId: string | null | undefined) => {
@@ -276,7 +277,7 @@ const loadInstanceSnapshot = async (
 
         return fromApproverIds
           .filter((approverId): approverId is string => typeof approverId === 'string')
-          .map((approverId) => buildTaskId(instanceId, stepIndex, approverId))
+          .map((approverId) => buildLegacyTaskId(instanceId, stepIndex, approverId))
       })
     )
   )
@@ -305,53 +306,185 @@ const loadInstanceSnapshot = async (
   }
 }
 
-const buildDesiredTasks = (snapshot: InstanceSnapshot) => {
-  const candidateTaskIds = Array.from(
-    new Set([
-      // Step 0 is the synthetic "start" step (already approved on creation), it is
-      // never pushed as a todo, so it is not a removal candidate either.
-      ...snapshot.steps
-        .filter((step) => step.stepIndex !== START_STEP_INDEX)
-        .flatMap((step) =>
-          (step.approverIds || []).map((approverId) =>
-            buildTaskId(snapshot.instance.id, step.stepIndex, approverId)
-          )
-        ),
-      ...snapshot.historicalApproverTaskIds,
-      ...(snapshot.recordedTaskIds || [])
-    ])
+/**
+ * 将本地用户 ID 列表解析为去重后的统一待办平台账号列表。
+ */
+const resolveExternalAccounts = (params: {
+  snapshot: InstanceSnapshot
+  userIds: string[]
+  fallbackAccount: string
+  stepIndex: number
+}) => {
+  const { snapshot, userIds, fallbackAccount, stepIndex } = params
+  const accounts: string[] = []
+  const accountSet = new Set<string>()
+
+  for (const userId of userIds) {
+    const user = snapshot.userMap.get(userId)
+    const mapped = resolveExternalUserCode(user)
+    const resolved = mapped || fallbackAccount
+    if (!mapped) {
+      unifiedWorkSyncLogger.warn(
+        {
+          instanceId: snapshot.instance.id,
+          currentStep: stepIndex,
+          approverId: userId,
+          fallbackAccount: fallbackAccount || null
+        },
+        '[WORK_SYNC] Approver has no unified work account mapping, falling back to the configured account'
+      )
+    }
+    if (resolved && !accountSet.has(resolved)) {
+      accountSet.add(resolved)
+      accounts.push(resolved)
+    }
+  }
+
+  return accounts
+}
+
+export const buildDesiredTasks = (snapshot: InstanceSnapshot) => {
+  const taskId = buildTaskId(snapshot.instance.id)
+  const legacyRemovableTaskIds = Array.from(
+    new Set(
+      [
+        ...(snapshot.recordedTaskIds || []),
+        ...(snapshot.historicalApproverTaskIds || [])
+      ].filter((id) => Boolean(id) && id !== taskId)
+    )
   )
 
   const config = getSyncConfig()
-  // Todos are assigned per local user: `reviewer[].user` is the current approver
-  // and `creator` is the flow initiator. `account` is only a fallback for the
-  // creator when the initiator has no mappable unified work account.
-  const account = config.account || config.username
+  const fallbackAccount = config.account || config.username
+  const title = buildTaskTitle(snapshot)
+  const route = buildRoute(snapshot)
+  const handleLink = buildApprovalFlowHandleLink(snapshot.instance.id)
+  const pushRoute = handleLink || route
+  const creatorUser = snapshot.userMap.get(snapshot.instance.createdBy)
+  const mappedCreatorAccount = resolveExternalUserCode(creatorUser)
+  const creatorAccount = mappedCreatorAccount || fallbackAccount
 
+  if (!mappedCreatorAccount) {
+    unifiedWorkSyncLogger.warn(
+      {
+        instanceId: snapshot.instance.id,
+        createdBy: snapshot.instance.createdBy,
+        fallbackAccount: fallbackAccount || null
+      },
+      '[WORK_SYNC] Flow initiator has no unified work account mapping, falling back to the configured account'
+    )
+  }
+
+  const baseExtraData = {
+    source: config.systemCode,
+    ...(handleLink ? { link: handleLink, route: handleLink } : {}),
+    projectId: snapshot.instance.projectId,
+    projectName: snapshot.projectName,
+    resourceType: snapshot.instance.resourceType,
+    resourceId: snapshot.instance.resourceId,
+    flowName: snapshot.flowName,
+    templateId: snapshot.templateId,
+    instanceId: snapshot.instance.id,
+    creatorId: snapshot.instance.createdBy,
+    creatorAccount
+  }
+
+  // 终态（APPROVED / REJECTED / CANCELED）：先用固定 taskId 推送 status='done'，再移除待办
+  if (TERMINAL_INSTANCE_STATUSES.has(snapshot.instance.status)) {
+    const removableTaskIds = Array.from(new Set([taskId, ...legacyRemovableTaskIds]))
+    const completionItems: UnifiedWorkDesiredItem[] = []
+
+    const relatedApproverIds = Array.from(
+      new Set(
+        snapshot.steps
+          .filter((step) => step.stepIndex !== START_STEP_INDEX)
+          .flatMap((step) => [
+            ...(step.approvedByIds || []),
+            ...(step.approverIds || [])
+          ])
+          .filter((id): id is string => Boolean(id))
+      )
+    )
+
+    let doneAccounts = resolveExternalAccounts({
+      snapshot,
+      userIds: relatedApproverIds,
+      fallbackAccount,
+      stepIndex: snapshot.instance.currentStep
+    })
+
+    if (!doneAccounts.length && creatorAccount) {
+      doneAccounts = [creatorAccount]
+    }
+
+    if (creatorAccount && doneAccounts.length > 0) {
+      const lastCompletedStep =
+        [...snapshot.steps].reverse().find((step) => Boolean(step.completedAt)) || null
+      const createTime = toIsoString(snapshot.instance.createdAt)
+      const reviewTime = toIsoString(
+        lastCompletedStep?.completedAt || snapshot.instance.updatedAt || new Date()
+      )
+      const firstApproverId = relatedApproverIds[0] || null
+      const firstApproverAccount = doneAccounts[0]
+
+      completionItems.push({
+        payload: {
+          systemCode: config.systemCode,
+          taskId,
+          title,
+          creator: creatorAccount,
+          assignee: firstApproverAccount,
+          reviewer: doneAccounts.map((user) => ({ user, status: 'done' })),
+          createTime,
+          reviewTime,
+          route: pushRoute,
+          extraData: {
+            ...baseExtraData,
+            currentStep: snapshot.instance.currentStep,
+            dueAt: lastCompletedStep?.dueAt ? lastCompletedStep.dueAt.getTime() : null,
+            status: 'done',
+            instanceStatus: snapshot.instance.status,
+            approverId: firstApproverId,
+            approverIds: relatedApproverIds,
+            approverAccount: firstApproverAccount,
+            approverAccounts: doneAccounts
+          }
+        },
+        meta: {
+          instanceId: snapshot.instance.id,
+          taskId,
+          stepIndex: snapshot.instance.currentStep,
+          approverId: firstApproverId,
+          account: firstApproverAccount
+        }
+      })
+    }
+
+    return {
+      desiredItems: [] as UnifiedWorkDesiredItem[],
+      completionItems,
+      skippedItems: [] as UnifiedWorkSkippedItem[],
+      removableTaskIds
+    }
+  }
+
+  // 非终态（PENDING / RETURNED）：复用固定 taskId，绝不删除当前 SPK-${instanceId}
+  const removableTaskIds = legacyRemovableTaskIds
   const currentStep =
     snapshot.steps.find((step) => step.status === 'PENDING') ||
     snapshot.steps.find((step) => step.stepIndex === snapshot.instance.currentStep) ||
     null
 
-  if (!currentStep || snapshot.instance.status !== 'PENDING') {
+  if (!currentStep) {
     return {
       desiredItems: [] as UnifiedWorkDesiredItem[],
+      completionItems: [] as UnifiedWorkDesiredItem[],
       skippedItems: [] as UnifiedWorkSkippedItem[],
-      candidateTaskIds
+      removableTaskIds
     }
   }
 
-  if (!currentStep.approverIds.length) {
-    unifiedWorkSyncLogger.warn(
-      {
-        instanceId: snapshot.instance.id,
-        currentStep: currentStep.stepIndex
-      },
-      '[WORK_SYNC] Skip unified work push because the current step has no explicit approverIds'
-    )
-  }
-
-  const pendingAssigneeIds = Array.from(
+  let pendingAssigneeIds = Array.from(
     new Set(
       (currentStep.approverIds || []).filter(
         (approverId) => !(currentStep.approvedByIds || []).includes(approverId)
@@ -359,90 +492,84 @@ const buildDesiredTasks = (snapshot: InstanceSnapshot) => {
     )
   )
 
-  const title = buildTaskTitle(snapshot)
-  const route = buildRoute(snapshot)
-  // Link on the deployment that is pushing right now (FRONTEND_ORIGIN / CANONICAL_URL)
-  const handleLink = buildApprovalFlowHandleLink(snapshot.instance.id)
-  const pushRoute = handleLink || route
-  const creatorUser = snapshot.userMap.get(snapshot.instance.createdBy)
-  // Whoever initiated the flow owns the todo's creator field. `config.account`
-  // (UNIFIED_WORK_SYNC_ACCOUNT) is a last-resort fallback so a push still goes out.
-  const mappedCreatorAccount = resolveExternalUserCode(creatorUser)
-  const creatorAccount = mappedCreatorAccount || account
-  if (!mappedCreatorAccount) {
+  if (
+    snapshot.instance.status === 'RETURNED' &&
+    pendingAssigneeIds.length === 0 &&
+    snapshot.instance.createdBy
+  ) {
+    pendingAssigneeIds = [snapshot.instance.createdBy]
+  }
+
+  if (!pendingAssigneeIds.length) {
     unifiedWorkSyncLogger.warn(
       {
         instanceId: snapshot.instance.id,
-        createdBy: snapshot.instance.createdBy,
-        fallbackAccount: account || null
+        currentStep: currentStep.stepIndex
       },
-      '[WORK_SYNC] Flow initiator has no unified work account mapping, falling back to the configured account'
+      '[WORK_SYNC] Skip unified work push because the current step has no pending approvers'
     )
+    return {
+      desiredItems: [] as UnifiedWorkDesiredItem[],
+      completionItems: [] as UnifiedWorkDesiredItem[],
+      skippedItems: [] as UnifiedWorkSkippedItem[],
+      removableTaskIds
+    }
   }
-  const pendingSince = currentStep.startedAt || snapshot.instance.createdAt
-  const createTime = toIsoString(pendingSince)
-  const reviewTime = createTime
+
+  const approverAccounts = resolveExternalAccounts({
+    snapshot,
+    userIds: pendingAssigneeIds,
+    fallbackAccount,
+    stepIndex: currentStep.stepIndex
+  })
+  const firstAssigneeId = pendingAssigneeIds[0] || null
+  const firstAssigneeUser = firstAssigneeId
+    ? snapshot.userMap.get(firstAssigneeId)
+    : undefined
+  const firstApproverAccount = approverAccounts[0] || ''
+
+  const meta: UnifiedWorkTaskMeta = {
+    instanceId: snapshot.instance.id,
+    taskId,
+    stepIndex: currentStep.stepIndex,
+    approverId: firstAssigneeId,
+    account: firstApproverAccount || null
+  }
+
   const desiredItems: UnifiedWorkDesiredItem[] = []
   const skippedItems: UnifiedWorkSkippedItem[] = []
 
-  for (const assigneeId of pendingAssigneeIds) {
-    const assigneeUser = snapshot.userMap.get(assigneeId)
-    // The todo must be assigned to the actual approver of the current step.
-    const mappedApproverAccount = resolveExternalUserCode(assigneeUser)
-    const approverAccount = mappedApproverAccount || account
-    if (!mappedApproverAccount) {
-      unifiedWorkSyncLogger.warn(
-        {
-          instanceId: snapshot.instance.id,
-          currentStep: currentStep.stepIndex,
-          approverId: assigneeId,
-          fallbackAccount: account || null
-        },
-        '[WORK_SYNC] Approver has no unified work account mapping, falling back to the configured account'
-      )
-    }
-
-    const taskId = buildTaskId(snapshot.instance.id, currentStep.stepIndex, assigneeId)
-    const meta: UnifiedWorkTaskMeta = {
-      instanceId: snapshot.instance.id,
-      taskId,
-      stepIndex: currentStep.stepIndex,
-      approverId: assigneeId,
-      account: approverAccount || null
-    }
-
-    if (!approverAccount) {
-      unifiedWorkSyncLogger.warn(
-        {
-          instanceId: snapshot.instance.id,
-          currentStep: currentStep.stepIndex,
-          approverId: assigneeId
-        },
-        '[WORK_SYNC] Skip unified work item because no approver account could be resolved at all'
-      )
-      skippedItems.push({
-        meta,
-        errorType: 'NO_ACCOUNT',
-        errorMessage: 'No unified work account could be resolved for the approver'
-      })
-      continue
-    }
-
-    if (!creatorAccount) {
-      unifiedWorkSyncLogger.warn(
-        {
-          instanceId: snapshot.instance.id,
-          createdBy: snapshot.instance.createdBy
-        },
-        '[WORK_SYNC] Skip unified work item because no creator account could be resolved at all'
-      )
-      skippedItems.push({
-        meta,
-        errorType: 'NO_CREATOR_ACCOUNT',
-        errorMessage: 'No unified work account could be resolved for the flow initiator'
-      })
-      continue
-    }
+  if (!approverAccounts.length) {
+    unifiedWorkSyncLogger.warn(
+      {
+        instanceId: snapshot.instance.id,
+        currentStep: currentStep.stepIndex,
+        approverIds: pendingAssigneeIds
+      },
+      '[WORK_SYNC] Skip unified work item because no approver account could be resolved at all'
+    )
+    skippedItems.push({
+      meta,
+      errorType: 'NO_ACCOUNT',
+      errorMessage: 'No unified work account could be resolved for the approver'
+    })
+  } else if (!creatorAccount) {
+    unifiedWorkSyncLogger.warn(
+      {
+        instanceId: snapshot.instance.id,
+        createdBy: snapshot.instance.createdBy
+      },
+      '[WORK_SYNC] Skip unified work item because no creator account could be resolved at all'
+    )
+    skippedItems.push({
+      meta,
+      errorType: 'NO_CREATOR_ACCOUNT',
+      errorMessage: 'No unified work account could be resolved for the flow initiator'
+    })
+  } else {
+    const pendingSince = currentStep.startedAt || snapshot.instance.createdAt
+    const createTime = toIsoString(pendingSince)
+    const reviewTime = createTime
 
     desiredItems.push({
       payload: {
@@ -450,31 +577,21 @@ const buildDesiredTasks = (snapshot: InstanceSnapshot) => {
         taskId,
         title,
         creator: creatorAccount,
-        assignee: approverAccount,
-        reviewer: [{ user: approverAccount, status: 'pending' }],
+        assignee: firstApproverAccount,
+        reviewer: approverAccounts.map((user) => ({ user, status: 'pending' })),
         createTime,
         reviewTime,
         route: pushRoute,
         extraData: {
-          // Marks which system this todo originates from (BIM)
-          source: config.systemCode,
-          // Absolute URL on the pushing deployment's own origin
-          ...(handleLink ? { link: handleLink, route: handleLink } : {}),
-          projectId: snapshot.instance.projectId,
-          projectName: snapshot.projectName,
-          resourceType: snapshot.instance.resourceType,
-          resourceId: snapshot.instance.resourceId,
-          flowName: snapshot.flowName,
-          templateId: snapshot.templateId,
-          instanceId: snapshot.instance.id,
+          ...baseExtraData,
           currentStep: currentStep.stepIndex,
           dueAt: currentStep.dueAt ? currentStep.dueAt.getTime() : null,
           status: snapshot.instance.status,
-          creatorId: snapshot.instance.createdBy,
-          creatorAccount,
-          approverId: assigneeId,
-          approverName: assigneeUser?.name || null,
-          approverAccount
+          approverId: firstAssigneeId,
+          approverIds: pendingAssigneeIds,
+          approverName: firstAssigneeUser?.name || null,
+          approverAccount: firstApproverAccount,
+          approverAccounts
         }
       },
       meta
@@ -483,8 +600,9 @@ const buildDesiredTasks = (snapshot: InstanceSnapshot) => {
 
   return {
     desiredItems,
+    completionItems: [] as UnifiedWorkDesiredItem[],
     skippedItems,
-    candidateTaskIds
+    removableTaskIds
   }
 }
 
@@ -530,11 +648,8 @@ export const syncApprovalFlowTodoToUnifiedWork = async (params: {
   }
 
   const config = getSyncConfig()
-  const { desiredItems, skippedItems, candidateTaskIds } = buildDesiredTasks(snapshot)
-  const desiredTaskIds = new Set(desiredItems.map((item) => item.meta.taskId))
-  const removableTaskIds = candidateTaskIds.filter(
-    (taskId) => !desiredTaskIds.has(taskId)
-  )
+  const { desiredItems, completionItems, skippedItems, removableTaskIds } =
+    buildDesiredTasks(snapshot)
 
   const upsertRecord = upsertUnifiedWorkSyncRecordFactory({ db })
   const deleteRecord = deleteUnifiedWorkSyncRecordFactory({ db })
@@ -567,7 +682,7 @@ export const syncApprovalFlowTodoToUnifiedWork = async (params: {
     })
   }
 
-  if (!desiredItems.length && !removableTaskIds.length) {
+  if (!desiredItems.length && !completionItems.length && !removableTaskIds.length) {
     unifiedWorkSyncLogger.info(
       {
         instanceId: params.instanceId,
@@ -608,6 +723,41 @@ export const syncApprovalFlowTodoToUnifiedWork = async (params: {
       '[WORK_SYNC] Skip unified work sync because auth token is unavailable'
     )
     return result
+  }
+
+  // 终态先以固定 taskId 推送一次 status='done'，即使失败也不阻断后续 remove 清理
+  for (const item of completionItems) {
+    const { payload } = item
+    try {
+      const res = await pushUnifiedWorkItem({
+        token,
+        payload
+      })
+      result.pushCount += 1
+      unifiedWorkSyncLogger.info(
+        {
+          instanceId: params.instanceId,
+          reason: params.reason,
+          taskId: payload.taskId,
+          instanceStatus: snapshot.instance.status,
+          responseData: res
+        },
+        '[WORK_SYNC] Successfully pushed done status before removal'
+      )
+    } catch (err) {
+      const errorDetails = formatErrorDetails(err)
+      result.failCount += 1
+      unifiedWorkSyncLogger.error(
+        {
+          error: errorDetails,
+          instanceId: params.instanceId,
+          reason: params.reason,
+          taskId: payload.taskId,
+          payload
+        },
+        `[WORK_SYNC] Failed to push done status before removal, continuing with remove (${payload.taskId}): ${errorDetails.message}`
+      )
+    }
   }
 
   for (const taskId of removableTaskIds) {
@@ -741,7 +891,9 @@ export const syncApprovalFlowTodoToUnifiedWork = async (params: {
       failCount: result.failCount,
       removeCount: result.removeCount,
       attemptedRemoveCount: removableTaskIds.length,
-      pushedTaskIds: desiredItems.map((item) => item.meta.taskId),
+      pushedTaskIds: [...completionItems, ...desiredItems].map(
+        (item) => item.meta.taskId
+      ),
       removedTaskIds: removableTaskIds
     },
     '[WORK_SYNC] Completed unified work sync for approval flow instance'
@@ -865,6 +1017,12 @@ export const getUnifiedWorkBrowserPushConfig =
     }
   }
 
+const isUserPendingApprover = (item: UnifiedWorkDesiredItem, userId: string) => {
+  if (item.meta.approverId === userId) return true
+  const approverIds = item.payload.extraData?.approverIds
+  return Array.isArray(approverIds) && approverIds.includes(userId)
+}
+
 export const getUnifiedWorkBrowserPushRequests = async (params: {
   instanceId: string
   userId: string
@@ -875,7 +1033,7 @@ export const getUnifiedWorkBrowserPushRequests = async (params: {
 
   const { desiredItems } = buildDesiredTasks(snapshot)
   return desiredItems
-    .filter((item) => params.isAdmin || item.meta.approverId === params.userId)
+    .filter((item) => params.isAdmin || isUserPendingApprover(item, params.userId))
     .map((item) => ({
       taskId: item.meta.taskId,
       payload: item.payload
@@ -900,7 +1058,7 @@ export const recordUnifiedWorkBrowserPushResult = async (params: {
   const { desiredItems } = buildDesiredTasks(snapshot)
   const item = desiredItems.find((entry) => entry.meta.taskId === params.taskId)
   if (!item) return false
-  if (!params.isAdmin && item.meta.approverId !== params.userId) return false
+  if (!params.isAdmin && !isUserPendingApprover(item, params.userId)) return false
 
   await upsertUnifiedWorkSyncRecordFactory({ db })({
     ...item.meta,
@@ -1087,11 +1245,13 @@ export const debugApprovalFlowTodoPush = async (params: {
     }
   }
 
-  const { desiredItems, skippedItems } = buildDesiredTasks(snapshot)
+  const { desiredItems, completionItems, skippedItems } = buildDesiredTasks(snapshot)
+  const isCompletionPush = desiredItems.length === 0 && completionItems.length > 0
+  const targetItems = desiredItems.length > 0 ? desiredItems : completionItems
 
   if (params.configOverrides?.systemCode?.trim()) {
     const overrideCode = params.configOverrides.systemCode.trim()
-    for (const item of desiredItems) {
+    for (const item of targetItems) {
       item.payload.systemCode = overrideCode
       if (item.payload.extraData) {
         item.payload.extraData.source = overrideCode
@@ -1113,7 +1273,7 @@ export const debugApprovalFlowTodoPush = async (params: {
     : undefined
 
   if (dryRun) {
-    for (const item of desiredItems) {
+    for (const item of targetItems) {
       diagnosisItems.push({
         taskId: item.meta.taskId,
         approverId: item.meta.approverId,
@@ -1132,20 +1292,22 @@ export const debugApprovalFlowTodoPush = async (params: {
       })
     }
   } else if (!token) {
-    for (const item of desiredItems) {
+    for (const item of targetItems) {
       const errorMsg =
         'Could not obtain a unified work access token (check UNIFIED_WORK_SYNC_TOKEN or configured credentials)'
-      await recordResult({
-        ...item.meta,
-        systemCode: item.payload.systemCode,
-        status: UnifiedWorkSyncStatus.Failed,
-        errorType: 'AUTH_UNAVAILABLE',
-        errorMessage: errorMsg,
-        errorDetail: {
-          host: effective.host,
-          systemCode: item.payload.systemCode
-        }
-      })
+      if (!isCompletionPush) {
+        await recordResult({
+          ...item.meta,
+          systemCode: item.payload.systemCode,
+          status: UnifiedWorkSyncStatus.Failed,
+          errorType: 'AUTH_UNAVAILABLE',
+          errorMessage: errorMsg,
+          errorDetail: {
+            host: effective.host,
+            systemCode: item.payload.systemCode
+          }
+        })
+      }
       diagnosisItems.push({
         taskId: item.meta.taskId,
         approverId: item.meta.approverId,
@@ -1157,11 +1319,11 @@ export const debugApprovalFlowTodoPush = async (params: {
         durationMs: 0,
         error: errorMsg,
         responseBody: null,
-        savedRecord: true
+        savedRecord: !isCompletionPush
       })
     }
   } else {
-    for (const item of desiredItems) {
+    for (const item of targetItems) {
       const { payload, meta } = item
       const startTime = Date.now()
       const url = `${effective.host}/api/v1/unifiedWork/work-item/push`
@@ -1174,14 +1336,16 @@ export const debugApprovalFlowTodoPush = async (params: {
           timeout: REQUEST_TIMEOUT_MS
         })
         const durationMs = Date.now() - startTime
-        await recordResult({
-          ...meta,
-          systemCode: payload.systemCode,
-          status: UnifiedWorkSyncStatus.Success,
-          errorType: null,
-          errorMessage: null,
-          errorDetail: null
-        })
+        if (!isCompletionPush) {
+          await recordResult({
+            ...meta,
+            systemCode: payload.systemCode,
+            status: UnifiedWorkSyncStatus.Success,
+            errorType: null,
+            errorMessage: null,
+            errorDetail: null
+          })
+        }
         diagnosisItems.push({
           taskId: meta.taskId,
           approverId: meta.approverId,
@@ -1193,22 +1357,24 @@ export const debugApprovalFlowTodoPush = async (params: {
           statusCode: response.status,
           durationMs,
           responseBody: response.data,
-          savedRecord: true
+          savedRecord: !isCompletionPush
         })
       } catch (err) {
         const durationMs = Date.now() - startTime
         const errorDetails = formatErrorDetails(err)
-        await recordResult({
-          ...meta,
-          systemCode: payload.systemCode,
-          status: UnifiedWorkSyncStatus.Failed,
-          errorType:
-            typeof errorDetails.status === 'number'
-              ? `HTTP_${errorDetails.status}`
-              : errorDetails.code || 'UNKNOWN',
-          errorMessage: errorDetails.message,
-          errorDetail: errorDetails as unknown as Record<string, unknown>
-        })
+        if (!isCompletionPush) {
+          await recordResult({
+            ...meta,
+            systemCode: payload.systemCode,
+            status: UnifiedWorkSyncStatus.Failed,
+            errorType:
+              typeof errorDetails.status === 'number'
+                ? `HTTP_${errorDetails.status}`
+                : errorDetails.code || 'UNKNOWN',
+            errorMessage: errorDetails.message,
+            errorDetail: errorDetails as unknown as Record<string, unknown>
+          })
+        }
         diagnosisItems.push({
           taskId: meta.taskId,
           approverId: meta.approverId,
@@ -1222,7 +1388,7 @@ export const debugApprovalFlowTodoPush = async (params: {
           durationMs,
           responseBody: errorDetails.responseBody,
           error: errorDetails.message,
-          savedRecord: true
+          savedRecord: !isCompletionPush
         })
       }
     }
@@ -1459,10 +1625,11 @@ export const debugUnifiedWorkRemove = async (params: {
 
   if (params.instanceId?.trim()) {
     const instanceId = params.instanceId.trim()
+    taskIdsToRemove.add(buildTaskId(instanceId))
     const snapshot = await loadInstanceSnapshot(instanceId)
     if (snapshot) {
-      const { candidateTaskIds } = buildDesiredTasks(snapshot)
-      for (const id of candidateTaskIds) {
+      const { removableTaskIds } = buildDesiredTasks(snapshot)
+      for (const id of removableTaskIds) {
         taskIdsToRemove.add(id)
       }
     }

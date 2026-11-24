@@ -33,7 +33,14 @@ export const notificationsRestRouterFactory = (): Router => {
   router.get('/api/v1/notifications/unread-count', async (req, res) => {
     try {
       const userId = req.context.userId!
-      const unreadCount = await getUnreadNotificationsCountFactory({ db })(userId)
+      const projectId =
+        typeof req.query.projectId === 'string' && req.query.projectId.trim()
+          ? req.query.projectId.trim()
+          : undefined
+      const unreadCount = await getUnreadNotificationsCountFactory({ db })(
+        userId,
+        projectId
+      )
       return res.status(200).json({ unreadCount, count: unreadCount })
     } catch (err) {
       req.log.error(err, 'Get notifications unread count failed')
@@ -45,7 +52,15 @@ export const notificationsRestRouterFactory = (): Router => {
   router.put('/api/v1/notifications/read-all', async (req, res) => {
     try {
       const userId = req.context.userId!
-      await markAllNotificationsAsReadFactory({ db })(userId)
+      const rawProjectId =
+        typeof req.query.projectId === 'string'
+          ? req.query.projectId
+          : typeof (req.body as { projectId?: unknown } | undefined)?.projectId ===
+            'string'
+          ? (req.body as { projectId: string }).projectId
+          : ''
+      const projectId = rawProjectId.trim() || undefined
+      await markAllNotificationsAsReadFactory({ db })(userId, projectId)
       return res.status(200).json({ success: true })
     } catch (err) {
       req.log.error(err, 'Mark all notifications read failed')
@@ -57,11 +72,20 @@ export const notificationsRestRouterFactory = (): Router => {
   router.get('/api/v1/notifications', async (req, res) => {
     try {
       const userId = req.context.userId!
+      const projectId =
+        typeof req.query.projectId === 'string' && req.query.projectId.trim()
+          ? req.query.projectId.trim()
+          : undefined
       const limit = req.query.limit
         ? Math.max(1, Math.min(200, Number(req.query.limit)))
         : 100
       const offset = req.query.offset ? Math.max(0, Number(req.query.offset)) : 0
-      const result = await getAppNotificationsFactory({ db })({ userId, limit, offset })
+      const result = await getAppNotificationsFactory({ db })({
+        userId,
+        projectId,
+        limit,
+        offset
+      })
       return res.status(200).json(result)
     } catch (err) {
       req.log.error(err, 'Get notifications list failed')

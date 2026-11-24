@@ -120,7 +120,7 @@ export async function downloadBlobWithAuth(params: {
 
   dlAnchor.click()
   dlAnchor.remove()
-  URL.revokeObjectURL(objectUrl)
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
 }
 
 /**

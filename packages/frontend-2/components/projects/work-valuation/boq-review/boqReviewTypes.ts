@@ -123,6 +123,7 @@ export interface BoqReviewRecord {
   currentStep?: number | null
   currentStepName?: string
   currentStepApprovers?: string[]
+  currentStepApproverIds?: string[]
   canEditDraft?: boolean
   canApprove?: boolean
   currentStage: ReviewStage

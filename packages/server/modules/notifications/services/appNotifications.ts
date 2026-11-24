@@ -170,15 +170,23 @@ export const getAppNotificationsFactory =
   ({ db }: { db: Knex }) =>
   async (params: {
     userId: string
+    projectId?: string | null
     limit?: number
     offset?: number
   }): Promise<{ items: AppNotificationRecord[]; unreadCount: number }> => {
     const { userId, limit = 100, offset = 0 } = params
+    const normalizedProjectId = params.projectId?.trim() || null
     await ensureAppNotificationsTable(db)
 
-    const rows = await db(`${AppNotifications.name} as an`)
+    const rowsQuery = db(`${AppNotifications.name} as an`)
       .leftJoin('streams as s', 'an.projectId', 's.id')
       .where('an.userId', userId)
+
+    if (normalizedProjectId) {
+      rowsQuery.andWhere('an.projectId', normalizedProjectId)
+    }
+
+    const rows = await rowsQuery
       .select([
         'an.id',
         'an.userId',
@@ -196,7 +204,11 @@ export const getAppNotificationsFactory =
       .offset(offset)
 
     const [{ count }] = await db(AppNotifications.name)
-      .where({ userId, isRead: false })
+      .where({
+        userId,
+        isRead: false,
+        ...(normalizedProjectId ? { projectId: normalizedProjectId } : {})
+      })
       .count<{ count: string | number }[]>({ count: '*' })
 
     const formattedRows = await attachUnifiedWorkPushRecords(db, rows)
@@ -244,10 +256,15 @@ export const getAppNotificationByIdFactory =
 
 export const getUnreadNotificationsCountFactory =
   ({ db }: { db: Knex }) =>
-  async (userId: string): Promise<number> => {
+  async (userId: string, projectId?: string | null): Promise<number> => {
     await ensureAppNotificationsTable(db)
+    const normalizedProjectId = projectId?.trim() || null
     const [{ count }] = await db(AppNotifications.name)
-      .where({ userId, isRead: false })
+      .where({
+        userId,
+        isRead: false,
+        ...(normalizedProjectId ? { projectId: normalizedProjectId } : {})
+      })
       .count<{ count: string | number }[]>({ count: '*' })
     return Number(count) || 0
   }
@@ -275,16 +292,22 @@ export const markNotificationAsReadFactory =
 
 export const markAllNotificationsAsReadFactory =
   ({ db }: { db: Knex }) =>
-  async (userId: string): Promise<void> => {
+  async (userId: string, projectId?: string | null): Promise<void> => {
     await ensureAppNotificationsTable(db)
+    const normalizedProjectId = projectId?.trim() || null
+    const whereCond = {
+      userId,
+      isRead: false,
+      ...(normalizedProjectId ? { projectId: normalizedProjectId } : {})
+    }
     const unreadRows = await db<AppNotificationRecord>(AppNotifications.name)
-      .where({ userId, isRead: false })
+      .where(whereCond)
       .select<{ id: string }[]>('id')
     const unreadIds = unreadRows.map((row) => row.id)
     if (!unreadIds.length) return
 
     await db(AppNotifications.name)
-      .where({ userId, isRead: false })
+      .where(whereCond)
       .update({ isRead: true, updatedAt: db.fn.now() })
 
     try {

@@ -17,6 +17,7 @@
         >
           <option value="">全部状态</option>
           <option value="PENDING">进行中</option>
+          <option value="RETURNED">已退回</option>
           <option value="APPROVED">已通过</option>
           <option value="REJECTED">已驳回</option>
           <option value="CANCELED">已取消</option>
@@ -167,7 +168,13 @@ import {
   type FlowListItem
 } from './flowInstances'
 
-type FlowStatusFilter = '' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELED'
+type FlowStatusFilter =
+  | ''
+  | 'PENDING'
+  | 'RETURNED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'CANCELED'
 type UserOption = { id: string; name: string }
 
 type TransferAssigneeMutationResult = {
@@ -259,6 +266,7 @@ const formatDate = (date?: string | null) => {
 const formatFlowStatusLabel = (status?: string | null) => {
   const statusMap: Record<string, string> = {
     PENDING: '进行中',
+    RETURNED: '已退回',
     APPROVED: '已通过',
     REJECTED: '已驳回',
     CANCELED: '已取消'

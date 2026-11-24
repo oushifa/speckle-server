@@ -1225,14 +1225,29 @@
             multiple
             @change="handleFileUpload"
           />
-          <FormButton
-            v-if="isEditable"
-            size="sm"
-            color="primary"
-            @click="triggerUpload"
-          >
-            上传新文件
-          </FormButton>
+          <div class="flex items-center gap-2">
+            <FormButton
+              v-if="
+                hasFunctionalPerm('safety-civilization:download') &&
+                details.attachments?.length
+              "
+              size="sm"
+              color="outline"
+              :loading="downloadingAllAttachments"
+              :disabled="downloadingAllAttachments"
+              @click="handleDownloadAllAttachments"
+            >
+              下载全部
+            </FormButton>
+            <FormButton
+              v-if="isEditable"
+              size="sm"
+              color="primary"
+              @click="triggerUpload"
+            >
+              上传新文件
+            </FormButton>
+          </div>
         </div>
 
         <div
@@ -1264,16 +1279,22 @@
               >
                 预览
               </button>
-              <a
+              <button
                 v-if="
                   attachment.blobId && hasFunctionalPerm('safety-civilization:download')
                 "
-                :href="getBlobDownloadUrl(attachment.blobId)"
-                target="_blank"
+                type="button"
                 class="text-primary hover:underline font-medium"
+                @click="
+                  downloadBlobWithAuth({
+                    blobId: attachment.blobId,
+                    fileName: attachment.name || attachment.blobId,
+                    projectId
+                  })
+                "
               >
                 下载
-              </a>
+              </button>
               <button
                 v-if="isEditable"
                 class="text-danger hover:underline font-medium"
@@ -1953,6 +1974,7 @@ import AttachmentPreviewDialog from '~/components/projects/work-valuation/Attach
 import type { LayoutDialogButton } from '@speckle/ui-components'
 import { useActiveUser } from '~~/lib/auth/composables/activeUser'
 import { ToastNotificationType, useGlobalToast } from '~~/lib/common/composables/toast'
+import { useFileDownload } from '~~/lib/core/composables/fileUpload'
 import { useCustomPermissions } from '~~/lib/auth/composables/customPermissions'
 import { approvalFlowInstanceDetailsForMonthlyMeasurementQuery } from '~/lib/projects/graphql/queries'
 
@@ -2071,6 +2093,7 @@ const supervisionUnitName = computed(() => {
 const apiOrigin = useApiOrigin()
 const { userId, isAdmin: isServerAdmin } = useActiveUser()
 const { triggerNotification } = useGlobalToast()
+const { download: downloadBlobWithAuth, downloadAll } = useFileDownload()
 const apollo = useApolloClient().client
 const isAdminOperationMode = computed(
   () => isServerAdmin.value && route.query.adminMode === '1'
@@ -3548,8 +3571,54 @@ const triggerUpload = () => {
   fileInputRef.value?.click()
 }
 
-const getBlobDownloadUrl = (blobId: string) => {
-  return `${apiOrigin}/api/stream/${projectId.value}/blob/${blobId}`
+const downloadingAllAttachments = ref(false)
+const handleDownloadAllAttachments = async () => {
+  const list = details.value.attachments || []
+  if (!list.length) return
+  downloadingAllAttachments.value = true
+  try {
+    const res = await downloadAll({
+      attachments: list,
+      projectId: projectId.value
+    })
+    if (res.failed.length === 0 && res.successCount > 0) {
+      triggerNotification({
+        title: '下载完成',
+        description: `已成功触发下载 ${res.successCount} 个附件`,
+        type: ToastNotificationType.Success
+      })
+    } else if (res.failed.length > 0) {
+      triggerNotification({
+        title: res.successCount > 0 ? '部分附件下载失败' : '附件下载失败',
+        description:
+          res.successCount > 0
+            ? `成功 ${res.successCount} 个，失败 ${res.failed.length} 个：${res.failed
+                .map((f) => f.name)
+                .join('、')}`
+            : `共 ${res.failed.length} 个附件下载失败：${res.failed
+                .map((f) => f.name)
+                .join('、')}`,
+        type:
+          res.successCount > 0
+            ? ToastNotificationType.Warning
+            : ToastNotificationType.Danger
+      })
+    } else {
+      triggerNotification({
+        title: '暂无可下载附件',
+        description: '未找到有效的附件下载地址',
+        type: ToastNotificationType.Info
+      })
+    }
+  } catch (err) {
+    triggerNotification({
+      title: '附件下载失败',
+      description: err instanceof Error ? err.message : String(err),
+      type: ToastNotificationType.Danger
+    })
+  } finally {
+    downloadingAllAttachments.value = false
+  }
 }
 
 const handleFileUpload = async (event: Event) => {

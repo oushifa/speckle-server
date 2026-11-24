@@ -21,8 +21,7 @@ import {
   resubmitApprovalBindingFactory,
   returnApprovalInstanceToStartFactory,
   returnApprovalInstanceToStepFactory,
-  submitApprovalBindingFactory,
-  syncBindingStatusFromInstanceFactory
+  submitApprovalBindingFactory
 } from '@/modules/flow/services/approvalBindings'
 import { updateApprovalFlowStatusFactory } from '@/modules/flow/services/approvalFlows'
 import { isAssignedApprover } from '@/modules/flow/helpers/approverIdentity'
@@ -91,6 +90,8 @@ const canApproveCurrentStep = (
 const getStageEditableField = (
   detail: BoqReviewRecordDetailDto
 ):
+  | 'reviewQty'
+  | 'changeQty'
   | 'reviewQtySupervisor'
   | 'changeQtySupervisor'
   | 'reviewQtyContract'
@@ -106,6 +107,9 @@ const getStageEditableField = (
   }
   if (detail.currentStage === 'contract' || /合约|合同|造价|审定|终审/.test(stepName)) {
     return detail.kind === 'change' ? 'changeQtyContract' : 'reviewQtyContract'
+  }
+  if (detail.currentStage === 'contractor' || /施工|发起|提交/.test(stepName)) {
+    return detail.kind === 'change' ? 'changeQty' : 'reviewQty'
   }
   return null
 }
@@ -327,10 +331,29 @@ export const registerBoqReviewRoutes = (app: Router): void => {
           search
         })
 
+        const profile = await getUserProfile(userId)
+        const admin = isServerAdmin(req)
+        const enrichedItems = items.map((item) => ({
+          ...item,
+          canEditDraft:
+            isDraftStatus(item.approveStatus) && (admin || item.applicantId === userId),
+          canApprove:
+            ['PENDING', 'IN_REVIEW'].includes(
+              normalizeApprovalStatus(item.approveStatus)
+            ) &&
+            (admin ||
+              isAssignedApprover(
+                item.currentStepApproverIds,
+                userId,
+                profile.email,
+                profile.name
+              ))
+        }))
+
         return res.status(200).json({
-          items,
-          records: items,
-          totalCount: items.length
+          items: enrichedItems,
+          records: enrichedItems,
+          totalCount: enrichedItems.length
         })
       } catch (e) {
         req.log.error(ensureError(e), 'BOQ reviews list error')
@@ -852,39 +875,6 @@ export const registerBoqReviewRoutes = (app: Router): void => {
           instanceId = result.currentInstanceId
         }
 
-        // 若第 1 个步骤（stepIndex === 1）名称匹配 /施工单位|发起/ 且后续还有步骤（如财务监理审核），
-        // 自动推进第 1 步，使送审后直接流转到第 2 步「财务监理审核」
-        if (instanceId) {
-          const instanceSteps = await db('approval_flow_instance_steps')
-            .where('instanceId', instanceId)
-            .orderBy('stepIndex', 'asc')
-          const firstApprovalStep = instanceSteps.find(
-            (s: { stepIndex: number }) => s.stepIndex === 1
-          )
-          const hasNextApprovalStep = instanceSteps.some(
-            (s: { stepIndex: number }) => s.stepIndex > 1
-          )
-
-          if (
-            firstApprovalStep &&
-            firstApprovalStep.status === 'PENDING' &&
-            hasNextApprovalStep &&
-            /施工单位|发起/.test(String(firstApprovalStep.name || ''))
-          ) {
-            await updateApprovalFlowStatusFactory({ db })({
-              instanceId,
-              userId,
-              targetStatus: ApprovalFlowInstanceStatus.Approved,
-              comment: remark || '施工单位提交送审',
-              forceByAdmin: true
-            })
-            await syncBindingStatusFromInstanceFactory({ db })({
-              instanceId,
-              updater: userId
-            })
-          }
-        }
-
         await saveBoqReviewRecordFactory({ db: projectDb, mainDb: db })({
           projectId,
           recordId,
@@ -974,7 +964,8 @@ export const registerBoqReviewRoutes = (app: Router): void => {
         ) {
           return res.status(403).json({ error: '当前用户不是该审核节点的审批人' })
         }
-        if (Array.isArray(body.rows)) {
+        const editableField = getStageEditableField(detailBefore)
+        if (editableField && Array.isArray(body.rows)) {
           const approvedRows = approvalRowsForStage(
             detailBefore,
             body.rows as BoqReviewRowInput[]
@@ -1082,7 +1073,8 @@ export const registerBoqReviewRoutes = (app: Router): void => {
         ) {
           return res.status(403).json({ error: '当前用户不是该审核节点的审批人' })
         }
-        if (Array.isArray(body.rows)) {
+        const editableField = getStageEditableField(detailBefore)
+        if (editableField && Array.isArray(body.rows)) {
           const approvedRows = approvalRowsForStage(
             detailBefore,
             body.rows as BoqReviewRowInput[]

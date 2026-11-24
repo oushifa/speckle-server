@@ -87,17 +87,28 @@ export const upsertUnifiedWorkSyncRecordFactory =
   }
 
 /**
- * Latest push state for a single approver's todo on an instance. Used by the
- * frontend badge, which is always rendered from the point of view of the
- * currently logged in approver.
+ * 查询单个审批人在指定流程实例上的最新推送状态，用于前端展示推送徽章与重试按钮。
+ *
+ * 同一实例共用固定 taskId（SPK-${instanceId}）时，当前节点如有多个审批人，记录的
+ * approverId 字段仅保存其中一个；因此先按 approverId 精确查询（兼容存量按人拆分记录），
+ * 未命中时再回退按固定 taskId 查询该实例最新记录。
  */
 export const getUnifiedWorkSyncRecordForUserFactory =
   (deps: { db: Knex }) => async (params: { instanceId: string; userId: string }) => {
+    const byApprover = await deps
+      .db<UnifiedWorkSyncRecord>(UnifiedWorkSyncRecords.name)
+      .where('instanceId', params.instanceId)
+      .where('approverId', params.userId)
+      .orderBy('updatedAt', 'desc')
+      .first()
+
+    if (byApprover) return byApprover
+
     return (
       (await deps
         .db<UnifiedWorkSyncRecord>(UnifiedWorkSyncRecords.name)
         .where('instanceId', params.instanceId)
-        .where('approverId', params.userId)
+        .where('taskId', `SPK-${params.instanceId}`)
         .orderBy('updatedAt', 'desc')
         .first()) || null
     )

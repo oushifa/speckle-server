@@ -67,7 +67,12 @@
 
       <!-- 右侧快捷按钮 -->
       <div class="flex items-center gap-2">
-        <FormButton color="outline" size="sm" @click="toggleSidebar">
+        <FormButton
+          v-if="hasApprovalFlow"
+          color="outline"
+          size="sm"
+          @click="toggleSidebar"
+        >
           <Bars3Icon class="w-4 h-4 mr-1" />
           {{ isSidebarOpen ? '收起审批面板' : '展开审批面板' }}
         </FormButton>
@@ -213,19 +218,33 @@
                   <span class="text-[11px] text-foreground-3">
                     相关附件 ({{ attachments.length }})
                   </span>
-                  <label
-                    v-if="isDraftEditable"
-                    class="cursor-pointer text-[11px] text-primary hover:underline inline-flex items-center gap-0.5"
-                  >
-                    <input
-                      type="file"
-                      multiple
-                      class="hidden"
-                      @change="handleUploadAttachment"
-                    />
-                    <PaperClipIcon class="w-3.5 h-3.5" />
-                    上传附件
-                  </label>
+                  <div class="flex items-center gap-2.5">
+                    <button
+                      v-if="
+                        attachments.length > 0 &&
+                        hasFunctionalPerm(`${permPrefix}:download`)
+                      "
+                      type="button"
+                      class="text-[11px] text-primary hover:underline disabled:opacity-50"
+                      :disabled="downloadingAll"
+                      @click="handleDownloadAll"
+                    >
+                      {{ downloadingAll ? '下载中...' : '下载全部' }}
+                    </button>
+                    <label
+                      v-if="isDraftEditable"
+                      class="cursor-pointer text-[11px] text-primary hover:underline inline-flex items-center gap-0.5"
+                    >
+                      <input
+                        type="file"
+                        multiple
+                        class="hidden"
+                        @change="handleUploadAttachment"
+                      />
+                      <PaperClipIcon class="w-3.5 h-3.5" />
+                      上传附件
+                    </label>
+                  </div>
                 </div>
                 <div
                   class="border border-outline-3 rounded bg-foundation p-2 h-16 overflow-y-auto space-y-1"
@@ -241,21 +260,42 @@
                     :key="aIdx"
                     class="flex items-center justify-between text-xs p-1 bg-foundation-2 rounded"
                   >
+                    <button
+                      v-if="att.blobId"
+                      type="button"
+                      class="truncate flex-1 font-mono text-[11px] text-primary hover:underline text-left"
+                      :title="att.name"
+                      @click="openAttachmentPreview(att)"
+                    >
+                      {{ att.name }}
+                    </button>
                     <span
+                      v-else
                       class="truncate flex-1 font-mono text-[11px] text-foreground"
                       :title="att.name"
                     >
                       {{ att.name }}
                     </span>
                     <div class="flex items-center gap-1.5 shrink-0 ml-2">
-                      <a
-                        v-if="att.blobId || att.url"
-                        :href="getBlobUrl(att)"
-                        target="_blank"
+                      <button
+                        v-if="att.blobId"
+                        type="button"
                         class="text-primary hover:underline text-[11px]"
+                        @click="openAttachmentPreview(att)"
+                      >
+                        预览
+                      </button>
+                      <button
+                        v-if="
+                          (att.blobId || att.url) &&
+                          hasFunctionalPerm(`${permPrefix}:download`)
+                        "
+                        type="button"
+                        class="text-primary hover:underline text-[11px]"
+                        @click="handleDownloadAttachment(att)"
                       >
                         下载
-                      </a>
+                      </button>
                       <button
                         v-if="isDraftEditable"
                         type="button"
@@ -367,6 +407,15 @@
             <!-- 底部保存/送审提示 -->
             <div class="flex items-center gap-3">
               <FormButton
+                v-if="isDraftEditable"
+                color="primary"
+                size="sm"
+                :loading="savingDraft"
+                @click="handleSaveDraft"
+              >
+                保存
+              </FormButton>
+              <FormButton
                 v-if="canCurrentUserApprove && hasFunctionalPerm(`${permPrefix}:edit`)"
                 color="outline"
                 size="sm"
@@ -386,7 +435,27 @@
                 <span v-else-if="activeEditableStage === 'contract'">
                   合约部终审阶段：确认审定后将自动生效并写回清单
                 </span>
-                <span v-else>预填报阶段：请核对清单后在右侧送审</span>
+                <span v-else-if="canCurrentUserApprove">
+                  当前审核阶段（{{
+                    record?.currentStepName || '待审核'
+                  }}）：请核对清单明细并在右侧执行同意或回退
+                </span>
+                <span
+                  v-else-if="
+                    record?.approveStatus === 'PENDING' ||
+                    record?.approveStatus === 'IN_REVIEW'
+                  "
+                >
+                  当前处于「{{
+                    record?.currentStepName || '审批中'
+                  }}」节点，等待指定审核人处理
+                </span>
+                <span v-else-if="record?.approveStatus === 'RETURNED'">
+                  已退回阶段：修改后点击「保存」，再前往列表处重新发起审核
+                </span>
+                <span v-else>
+                  预填报阶段：点击「保存」保存为预填报，保存后可在列表处发起审核
+                </span>
               </div>
             </div>
           </div>
@@ -396,7 +465,7 @@
 
     <!-- 审批面板与月度验工一致，浮在页面右侧而不压缩明细 -->
     <div
-      v-if="isSidebarOpen"
+      v-if="hasApprovalFlow && isSidebarOpen"
       class="fixed right-0 top-12 bottom-0 z-40 w-[320px] border-l border-outline-3 bg-foundation flex flex-col shadow-2xl"
     >
       <!-- 审批面板标题栏 -->
@@ -435,31 +504,8 @@
             </span>
           </h4>
 
-          <!-- 1. 预填报 / 退回阶段：保存预填报 与 提交审核 -->
-          <div v-if="isDraftEditable" class="space-y-2.5">
-            <FormButton
-              color="outline"
-              size="sm"
-              class="w-full justify-center"
-              :loading="savingDraft"
-              @click="handleSaveDraft"
-            >
-              保存预填报
-            </FormButton>
-
-            <FormButton
-              color="primary"
-              size="sm"
-              class="w-full justify-center"
-              :loading="submittingFlow"
-              @click="openSubmitConfirm"
-            >
-              提交审核 (进入流程)
-            </FormButton>
-          </div>
-
-          <!-- 2. 审批中阶段且当前用户具备审批权限：审批通过 与 退回 -->
-          <div v-else-if="canCurrentUserApprove" class="space-y-3">
+          <!-- 1. 审批中阶段且当前用户具备审批权限：审批通过 与 退回 -->
+          <div v-if="canCurrentUserApprove" class="space-y-3">
             <div>
               <label
                 class="block text-xs font-medium text-foreground mb-1"
@@ -499,11 +545,15 @@
             </div>
           </div>
 
-          <!-- 3. 已通过 / 无权限 / 纯查看模式 -->
+          <!-- 2. 已通过 / 已退回 / 已驳回 / 无权限 / 纯查看模式 -->
           <div v-else class="text-xs text-foreground-3 text-center py-2">
             <span v-if="record?.approveStatus === 'APPROVED'">
               单据已通过审核并生效
             </span>
+            <span v-else-if="record?.approveStatus === 'RETURNED'">
+              单据已退回，请修改并保存后前往列表重新发起审核
+            </span>
+            <span v-else-if="record?.approveStatus === 'REJECTED'">单据已驳回</span>
             <span v-else>当前节点由其他指定人员审批（只读查看）</span>
           </div>
         </div>
@@ -607,9 +657,17 @@
       </div>
     </CommonConfirmDialog>
 
+    <!-- 弹窗：附件预览 -->
+    <AttachmentPreviewDialog
+      v-model:open="previewDialogOpen"
+      :project-id="projectId"
+      :attachment="selectedPreviewAttachment"
+      :can-download="hasFunctionalPerm(`${permPrefix}:download`)"
+    />
+
     <!-- 悬浮触发按钮（审批流程展开） -->
     <button
-      v-if="!isSidebarOpen"
+      v-if="hasApprovalFlow && !isSidebarOpen"
       class="fixed right-0 top-1/2 -translate-y-1/2 z-40 rounded-l-lg bg-primary hover:bg-primary-focus text-white shadow-md px-2 py-3.5 flex flex-col items-center gap-1.5 transition-all select-none cursor-pointer"
       title="展开审批面板"
       @click="isSidebarOpen = true"
@@ -662,17 +720,22 @@ import {
 } from './boqReviewTypes'
 import BoqReviewDetailTable from './BoqReviewDetailTable.vue'
 import BoqReviewItemPicker from './BoqReviewItemPicker.vue'
+import AttachmentPreviewDialog, {
+  type AttachmentPreviewItem
+} from '~/components/projects/work-valuation/AttachmentPreviewDialog.vue'
 import { useAuthCookie } from '~~/lib/auth/composables/auth'
 import { useApiOrigin } from '~~/composables/env'
 import { useActiveUser } from '~~/lib/auth/composables/activeUser'
 import { ToastNotificationType, useGlobalToast } from '~~/lib/common/composables/toast'
 import { useCustomPermissions } from '~~/lib/auth/composables/customPermissions'
+import { useFileDownload } from '~~/lib/core/composables/fileUpload'
 
 const props = withDefaults(
   defineProps<{
     projectId: string
     recordId: string
     kind?: ReviewKind
+    mode?: 'view' | 'edit'
   }>(),
   {
     kind: 'review'
@@ -685,6 +748,7 @@ const authToken = useAuthCookie()
 const { activeUser } = useActiveUser()
 const { triggerNotification } = useGlobalToast()
 const { hasFunctionalPerm } = useCustomPermissions()
+const { download: downloadBlobWithAuth, downloadAll } = useFileDownload()
 
 const record = ref<BoqReviewRecord | null>(null)
 const currentKind = computed<ReviewKind>(() => {
@@ -703,6 +767,9 @@ const applyDate = ref('')
 const attachments = ref<BoqReviewAttachment[]>([])
 const rows = ref<BoqReviewRow[]>([])
 const isDirty = ref(false)
+const previewDialogOpen = ref(false)
+const selectedPreviewAttachment = ref<AttachmentPreviewItem | null>(null)
+const downloadingAll = ref(false)
 
 const markDirty = () => {
   isDirty.value = true
@@ -722,7 +789,6 @@ const validationIssues = ref<ReviewValidationIssue[]>([])
 // 异步提交状态
 const savingDraft = ref(false)
 const savingReview = ref(false)
-const submittingFlow = ref(false)
 const approvingFlow = ref(false)
 const returningFlow = ref(false)
 const approvalComment = ref('')
@@ -833,6 +899,8 @@ const displayCode = computed(() => {
   return record.value?.code || '—'
 })
 
+const isViewOnlyMode = computed(() => !isNew.value && props.mode === 'view')
+
 const canSaveOrSubmitDraft = computed(() => {
   return isNew.value
     ? hasFunctionalPerm(`${permPrefix.value}:create`)
@@ -840,13 +908,14 @@ const canSaveOrSubmitDraft = computed(() => {
 })
 
 const isDraftEditable = computed(() => {
+  if (isViewOnlyMode.value) return false
   if (!canSaveOrSubmitDraft.value) return false
   if (isNew.value) return true
   return record.value?.canEditDraft === true
 })
 
 const canCurrentUserApprove = computed(() => {
-  return !isNew.value && record.value?.canApprove === true
+  return !isNew.value && !isViewOnlyMode.value && record.value?.canApprove === true
 })
 
 const canAct = computed(() => {
@@ -910,6 +979,15 @@ const flowSteps = computed<BoqReviewStepChainItem[]>(() => {
 
 const flowActions = computed<BoqReviewActionItem[]>(() => {
   return record.value?.actions || []
+})
+
+const hasApprovalFlow = computed(() => {
+  if (isNew.value) return false
+  return Boolean(
+    record.value?.flowInstanceId ||
+      flowSteps.value.length > 0 ||
+      flowActions.value.length > 0
+  )
 })
 
 const isFinalStep = computed(() => {
@@ -1040,6 +1118,11 @@ const loadDetail = async () => {
       return r
     })
     isDirty.value = false
+    if (!hasApprovalFlow.value) {
+      isSidebarOpen.value = false
+    } else if (props.mode === 'edit' && canCurrentUserApprove.value) {
+      isSidebarOpen.value = true
+    }
   } catch (err) {
     triggerNotification({
       title: '加载失败',
@@ -1119,7 +1202,7 @@ const handleUploadAttachment = async (event: Event) => {
     }
     triggerNotification({
       title: '上传成功',
-      description: '附件已添加，请保存预填报',
+      description: '附件已添加，请点击下方保存',
       type: ToastNotificationType.Success
     })
   } catch (err) {
@@ -1138,10 +1221,88 @@ const removeAttachment = (index: number) => {
   isDirty.value = true
 }
 
-const getBlobUrl = (att: BoqReviewAttachment) => {
-  if (att.url) return att.url
-  if (att.blobId) return `${apiOrigin}/api/stream/${props.projectId}/blob/${att.blobId}`
-  return '#'
+const openAttachmentPreview = (att: BoqReviewAttachment) => {
+  if (!att.blobId) return
+  selectedPreviewAttachment.value = {
+    blobId: att.blobId,
+    name: att.name
+  }
+  previewDialogOpen.value = true
+}
+
+const handleDownloadAttachment = async (att: BoqReviewAttachment) => {
+  try {
+    if (att.blobId) {
+      await downloadBlobWithAuth({
+        blobId: att.blobId,
+        fileName: att.name || att.blobId,
+        projectId: props.projectId
+      })
+    } else {
+      const result = await downloadAll({
+        attachments: [att],
+        projectId: props.projectId
+      })
+      if (result.failed.length > 0) {
+        throw new Error(result.failed[0].error || '下载过程中出现错误')
+      }
+    }
+  } catch (err) {
+    triggerNotification({
+      title: '文件下载失败',
+      description: getErrorDescription(err, '下载过程中出现错误，请稍后重试'),
+      type: ToastNotificationType.Danger
+    })
+  }
+}
+
+const handleDownloadAll = async () => {
+  const list = attachments.value || []
+  if (!list.length || downloadingAll.value) return
+  downloadingAll.value = true
+  try {
+    const { total, successCount, failed } = await downloadAll({
+      attachments: list,
+      projectId: props.projectId
+    })
+    if (total === 0) {
+      triggerNotification({
+        title: '无可下载附件',
+        description: '当前单据没有可下载的有效附件',
+        type: ToastNotificationType.Warning
+      })
+      return
+    }
+    if (failed.length === 0) {
+      triggerNotification({
+        title: '下载完成',
+        description: `已触发下载全部 ${successCount} 个附件`,
+        type: ToastNotificationType.Success
+      })
+    } else if (successCount > 0) {
+      triggerNotification({
+        title: '部分附件下载失败',
+        description: `成功 ${successCount} 个，失败 ${failed.length} 个（${failed
+          .map((f) => f.name)
+          .join('、')}）`,
+        type: ToastNotificationType.Warning
+      })
+    } else {
+      triggerNotification({
+        title: '全部附件下载失败',
+        description: failed[0]?.error || '下载过程中出现错误，请稍后重试',
+        type: ToastNotificationType.Danger
+      })
+    }
+  } catch (err) {
+    triggerNotification({
+      title: '下载全部失败',
+      description: getErrorDescription(err, '批量下载附件失败'),
+      type: ToastNotificationType.Danger
+    })
+  } finally {
+    downloadingAll.value = false
+  }
 }
 
 // ── 保存预填报 ──
@@ -1176,13 +1337,13 @@ const handleSaveDraft = async () => {
       )
       const created = res.record || res
       triggerNotification({
-        title: '保存预填报成功',
-        description: `新单据「${created.code}」预填报已保存`,
+        title: '保存成功',
+        description: `单据「${created.code}」已保存为预填报，可在列表处发起审核`,
         type: ToastNotificationType.Success
       })
       isDirty.value = false
       await navigateTo(
-        `/projects/${props.projectId}/work-valuation/boq-review/${created.id}?kind=${currentKind.value}`
+        `/projects/${props.projectId}/work-valuation/boq/${currentKind.value}`
       )
       return
     }
@@ -1204,8 +1365,8 @@ const handleSaveDraft = async () => {
     )
 
     triggerNotification({
-      title: '保存预填报成功',
-      description: '预填报与明细数据已成功保存',
+      title: '保存成功',
+      description: '预填报数据已保存，可在列表处发起审核',
       type: ToastNotificationType.Success
     })
     isDirty.value = false
@@ -1258,116 +1419,6 @@ const handleSaveReview = async () => {
   }
 }
 
-// ── 提交送审 ──
-const openSubmitConfirm = () => {
-  if (!canSaveOrSubmitDraft.value) {
-    triggerNotification({
-      title: '操作受限',
-      description: '您没有提交审核的权限',
-      type: ToastNotificationType.Warning
-    })
-    return
-  }
-  const issues = validateReviewRows(
-    rows.value,
-    existingFormalCodes.value,
-    currentKind.value
-  )
-  if (issues.length > 0) {
-    validationIssues.value = issues
-    triggerNotification({
-      title: '校验未通过',
-      description: `明细存在 ${issues.length} 项问题，请查看下方红框提示修改后送审`,
-      type: ToastNotificationType.Danger
-    })
-    return
-  }
-  validationIssues.value = []
-
-  const msg = isChange.value
-    ? `确认提交本次签证变更单吗？共 ${
-        rows.value.length
-      } 条明细，金额合计 ¥${formatMoney(
-        summaryTotals.value.changeAmount
-      )}。提交后将进入财务监理与合约部审核流程。`
-    : `确认提交本次复核单吗？共 ${
-        rows.value.length
-      } 条明细，复核总价合计 ¥${formatMoney(
-        summaryTotals.value.reviewTotal
-      )}。提交后将进入财务监理与合约部审核流程。`
-
-  triggerConfirm('确认提交审核', msg, executeSubmit)
-}
-
-const executeSubmit = async () => {
-  submittingFlow.value = true
-  try {
-    let targetId = props.recordId
-    if (isNew.value) {
-      // 先创建
-      const createdRes = await $fetch<BoqReviewRecord & { record?: BoqReviewRecord }>(
-        `${apiOrigin}/api/v1/projects/${props.projectId}/boq/reviews`,
-        {
-          method: 'POST',
-          headers: authToken.value
-            ? { Authorization: `Bearer ${authToken.value}` }
-            : {},
-          body: {
-            kind: currentKind.value,
-            reason: reason.value.trim(),
-            applicant: applicant.value.trim(),
-            applyDate: applyDate.value.trim(),
-            attachments: attachments.value,
-            rows: rows.value
-          }
-        }
-      )
-      const created = createdRes.record || createdRes
-      targetId = created.id
-    }
-
-    // 提交送审
-    await $fetch(
-      `${apiOrigin}/api/v1/projects/${props.projectId}/boq/reviews/${targetId}/submit`,
-      {
-        method: 'POST',
-        headers: authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {},
-        body: {
-          reason: reason.value.trim(),
-          applicant: applicant.value.trim(),
-          applyDate: applyDate.value.trim(),
-          attachments: attachments.value,
-          rows: rows.value,
-          comment: '施工单位提交送审'
-        }
-      }
-    )
-
-    confirmDialogOpen.value = false
-    triggerNotification({
-      title: '送审成功',
-      description: '单据已提交，等待财务监理审核',
-      type: ToastNotificationType.Success
-    })
-
-    if (isNew.value) {
-      await navigateTo(
-        `/projects/${props.projectId}/work-valuation/boq-review/${targetId}?kind=${currentKind.value}`
-      )
-    } else {
-      await loadDetail()
-    }
-  } catch (err) {
-    triggerNotification({
-      title: '送审失败',
-      description: getErrorDescription(err, '提交审批流失败'),
-      type: ToastNotificationType.Danger
-    })
-  } finally {
-    submittingFlow.value = false
-  }
-}
-
 // ── 审批通过 ──
 const openApproveConfirm = () => {
   const issues = validateReviewRows(
@@ -1402,7 +1453,7 @@ const executeApprove = async () => {
         headers: authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {},
         body: {
           comment: approvalComment.value.trim() || '审核通过',
-          rows: rows.value
+          ...(activeEditableStage.value !== null ? { rows: rows.value } : {})
         }
       }
     )
@@ -1454,7 +1505,7 @@ const openReturnDialog = () => {
             mode: 'return',
             targetStep: 0,
             comment: approvalComment.value.trim(),
-            rows: rows.value
+            ...(activeEditableStage.value !== null ? { rows: rows.value } : {})
           }
         }
       )

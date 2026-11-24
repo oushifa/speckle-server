@@ -5,6 +5,7 @@ enum ApprovalFlowResourceType {
 
 enum ApprovalFlowStatus {
   PENDING
+  RETURNED
   APPROVED
   REJECTED
   CANCELED
@@ -14,6 +15,8 @@ enum ApprovalFlowActionType {
   STARTED
   STEP_APPROVED
   APPROVED
+  RETURNED_TO_START
+  RETURNED_TO_STEP
   REJECTED
   CANCELED
   TIMEOUT_REJECTED
