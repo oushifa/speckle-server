@@ -249,7 +249,9 @@
               </button>
               <button
                 v-if="
-                  hasFunctionalPerm('monthly-valuation:publish') && !isSubmitted(item)
+                  hasFunctionalPerm('monthly-valuation:publish') &&
+                  isDraftOrReturned(item) &&
+                  isCreatorOrAdmin(item)
                 "
                 class="rounded p-1 text-success transition-colors hover:text-success-darker"
                 title="送审"
@@ -258,7 +260,11 @@
                 <PaperAirplaneIcon class="h-4 w-4" />
               </button>
               <button
-                v-if="hasFunctionalPerm('monthly-valuation:edit') && !isSubmitted(item)"
+                v-if="
+                  hasFunctionalPerm('monthly-valuation:edit') &&
+                  isEditableDraftOrReturned(item) &&
+                  isCreatorOrAdmin(item)
+                "
                 class="rounded p-1 text-warning transition-colors hover:text-warning-darker"
                 title="编辑"
                 @click="editItem(item)"
@@ -267,7 +273,9 @@
               </button>
               <button
                 v-if="
-                  hasFunctionalPerm('monthly-valuation:delete') && !isSubmitted(item)
+                  hasFunctionalPerm('monthly-valuation:delete') &&
+                  isDraftOrReturned(item) &&
+                  isCreatorOrAdmin(item)
                 "
                 class="rounded p-1 text-danger transition-colors hover:text-danger-darker"
                 title="删除"
@@ -1258,6 +1266,49 @@ const buildPreviewFromMeasurement = (item: MonthlyMeasurementNode) => {
   )
 }
 
+const isCreatorOrAdmin = (item: { creator?: { id?: string | null } | null }) => {
+  if (isAdmin.value) return true
+  const uid = userId.value
+  return Boolean(uid && item?.creator?.id && item.creator.id === uid)
+}
+
+const isStartStepPending = (item: {
+  approveStatus?: string | null
+  currentStepIndex?: number | null
+  currentStepName?: string | null
+  flowInstance?: {
+    steps?: Array<{
+      stepIndex?: number | null
+      name?: string | null
+      status?: string | null
+    }>
+  } | null
+}) => {
+  const status = String(item?.approveStatus || '').toUpperCase()
+  if (status !== 'PENDING' && status !== 'IN_REVIEW') return false
+  if (
+    item.currentStepIndex === 0 ||
+    String(item.currentStepName || '').trim() === '开始'
+  ) {
+    return true
+  }
+  const pendingStep = item.flowInstance?.steps?.find((s) => s.status === 'PENDING')
+  return Boolean(
+    pendingStep &&
+      (Number(pendingStep.stepIndex) === 0 ||
+        (pendingStep.name || '').trim() === '开始')
+  )
+}
+
+const isDraftOrReturned = (item: { approveStatus?: string | null }) => {
+  const status = String(item?.approveStatus || 'START').toUpperCase()
+  return status === 'START' || status === 'RETURNED'
+}
+
+const isEditableDraftOrReturned = (item: any) => {
+  return isDraftOrReturned(item) || isStartStepPending(item)
+}
+
 const isSubmitted = (item: { approveStatus?: string | null }) => {
   if (!item.approveStatus) return false
   const status = item.approveStatus.toUpperCase()
@@ -1272,8 +1323,11 @@ const viewItem = (item: any) => {
 
 const canApproveItem = (item: any) => {
   const status = String(item?.approveStatus || '').toUpperCase()
+  if (status !== 'PENDING' && status !== 'IN_REVIEW') return false
+  if (isStartStepPending(item)) {
+    return isCreatorOrAdmin(item)
+  }
   return (
-    (status === 'PENDING' || status === 'IN_REVIEW') &&
     Boolean(userId.value) &&
     Array.isArray(item?.currentStepApproverIds) &&
     item.currentStepApproverIds.includes(userId.value)
@@ -1342,7 +1396,7 @@ const loadSubmitMergeConfig = async (measurementId: string) => {
 }
 
 const triggerSubmitItem = (item: any) => {
-  if (isSubmitted(item)) return
+  if (!isDraftOrReturned(item) || !isCreatorOrAdmin(item)) return
   resetSubmitState()
   submitTargetItem.value = item
   // 0 期需要确认是否并入安全文明措施费；其他期数保持原有送审流程
@@ -1354,7 +1408,7 @@ const triggerSubmitItem = (item: any) => {
 }
 
 const editItem = (item: any) => {
-  if (isSubmitted(item)) return
+  if (!isEditableDraftOrReturned(item) || !isCreatorOrAdmin(item)) return
   navigateTo(
     `/projects/${projectId.value}/work-valuation/monthly-measurement/${item.id}/acceptance?mode=edit`
   )
@@ -1970,7 +2024,7 @@ const resetFlowToUnsubmitted = async () => {
 }
 
 const deleteItem = (item: any) => {
-  if (!projectId.value || isSubmitted(item)) return
+  if (!projectId.value || !isDraftOrReturned(item) || !isCreatorOrAdmin(item)) return
   itemToDelete.value = item
   deleteConfirmOpen.value = true
 }

@@ -18,8 +18,7 @@ import {
 } from '@/modules/quality-acceptance-form/repositories/monthlyMeasurements'
 import {
   buildMonthlyMeasurementPreviewFactory,
-  createMonthlyMeasurementFromPreviewFactory,
-  prepareMonthlyMeasurementSnapshotRows
+  createMonthlyMeasurementFromPreviewFactory
 } from '@/modules/quality-acceptance-form/services/monthlyMeasurements'
 import {
   startApprovalFlowFactory,
@@ -31,7 +30,7 @@ import {
   getApprovalFlowBindingBySubjectKeyFactory
 } from '@/modules/flow/repositories/approvalBindings'
 import { getApprovalSubjectHandler } from '@/modules/flow/services/subjectHandlers'
-import { BadRequestError } from '@/modules/shared/errors'
+import { BadRequestError, ForbiddenError } from '@/modules/shared/errors'
 import { throwIfAuthNotOk } from '@/modules/shared/helpers/errorHelper'
 import type { GraphQLContext } from '@/modules/shared/helpers/typeHelper'
 import { getProjectDbClient } from '@/modules/multiregion/utils/dbSelector'
@@ -355,6 +354,9 @@ const resolvers = {
         projectId: args.input.projectId
       })
       if (!existing) throw new BadRequestError('月度验工不存在')
+      if (ctx.role !== Roles.Server.Admin && existing.creator !== ctx.userId) {
+        throw new ForbiddenError('仅单据创建人或管理员可编辑月度验工')
+      }
 
       const subjectKey = buildApprovalBindingSubjectKey({
         subjectType: 'FORM_RECORD',
@@ -570,6 +572,9 @@ const resolvers = {
         projectId: args.input.projectId
       })
       if (!existing) throw new BadRequestError('月度验工不存在')
+      if (ctx.role !== Roles.Server.Admin && existing.creator !== ctx.userId) {
+        throw new ForbiddenError('仅单据创建人或管理员可删除月度验工')
+      }
 
       const subjectKey = buildApprovalBindingSubjectKey({
         subjectType: 'FORM_RECORD',
@@ -630,6 +635,9 @@ const resolvers = {
         projectId: args.input.projectId
       })
       if (!existing) throw new BadRequestError('月度验工不存在')
+      if (ctx.role !== Roles.Server.Admin && existing.creator !== ctx.userId) {
+        throw new ForbiddenError('仅单据创建人或管理员可发起月度验工审核')
+      }
       if (isMeasurementSubmitted(existing)) {
         throw new BadRequestError('已送审，无需重复送审')
       }

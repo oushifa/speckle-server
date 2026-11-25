@@ -1322,7 +1322,7 @@ const applicantUnitName = computed(() => {
 const route = useRoute()
 const isAdminOperationMode = computed(() => route.query.adminMode === '1')
 
-// 流程回退到开始节点后，「开始」步骤重新变为待办，其审批人（通常为发起人）
+// 流程回退到开始节点后，「开始」步骤重新变为待办，仅创建人或管理员
 // 应恢复编辑权限。此时即便 URL 未带 mode=edit，也不应再被当作只读。
 const isEditableAsStartApprover = computed(() => {
   const flow = props.flowInstance
@@ -1332,9 +1332,10 @@ const isEditableAsStartApprover = computed(() => {
   const isStartStep =
     Number(pendingStep.stepIndex) === 0 || (pendingStep.name || '').trim() === '开始'
   if (!isStartStep) return false
+  if (isAdmin.value) return true
   const currentUserId = userId.value
   if (!currentUserId) return false
-  return (pendingStep.approverIds || []).includes(currentUserId)
+  return props.item?.creator?.id === currentUserId
 })
 
 // 服务器管理员拥有与当前待办人相同的编辑权限，不受 URL mode 参数限制
@@ -1387,7 +1388,9 @@ const permissions = computed(() => {
 
   if (isReadOnly.value) return result
 
-  const isDraft = !props.item?.approveStatus || props.item?.approveStatus === 'START'
+  const statusUpper = String(props.item?.approveStatus || 'START').toUpperCase()
+  const isDraft =
+    !props.item?.approveStatus || statusUpper === 'START' || statusUpper === 'RETURNED'
   const currentUserId = userId.value
 
   if (!currentUserId) return result
@@ -1405,14 +1408,17 @@ const permissions = computed(() => {
     if (pendingStep) {
       const stepName = (pendingStep.name || '').trim()
       const approverIds = pendingStep.approverIds || []
+      const isStep = (names: string[]) => names.includes(stepName)
+      const isStartStep = Number(pendingStep.stepIndex) === 0 || isStep(['开始'])
 
-      // 管理员视为当前待办人，按当前步骤获得相同角色权限
-      if (approverIds.includes(currentUserId) || isAdmin.value) {
-        const isStep = (names: string[]) => names.includes(stepName)
-        // 流程回退到开始节点后，待办步骤为「开始」，视为发起人重新填报，等同施工方权限
-        const isStartStep = Number(pendingStep.stepIndex) === 0 || isStep(['开始'])
-
-        if (isStep(['施工单位']) || isStartStep) result.contractor = true
+      if (isStartStep) {
+        const creatorId = props.item?.creator?.id
+        if (creatorId === currentUserId || isAdmin.value) {
+          result.contractor = true
+        }
+      } else if (approverIds.includes(currentUserId) || isAdmin.value) {
+        // 管理员视为当前待办人，按当前步骤获得相同角色权限
+        if (isStep(['施工单位'])) result.contractor = true
         if (isStep(['施工监理经办人', '施工监理总监', '施工监理', '监理', '专业监理']))
           result.supervision = true
         if (
@@ -1451,7 +1457,9 @@ const permissions = computed(() => {
 
 const isCurrentApprover = computed(() => {
   if (isReadOnly.value || isAdminOperationMode.value) return false
-  const isDraft = !props.item?.approveStatus || props.item?.approveStatus === 'START'
+  const statusUpper = String(props.item?.approveStatus || 'START').toUpperCase()
+  const isDraft =
+    !props.item?.approveStatus || statusUpper === 'START' || statusUpper === 'RETURNED'
   const currentUserId = userId.value
   if (!currentUserId) return false
 
@@ -1466,6 +1474,12 @@ const isCurrentApprover = computed(() => {
   if (props.flowInstance && props.flowInstance.status === 'PENDING') {
     const pendingStep = props.flowInstance.steps?.find((s) => s.status === 'PENDING')
     if (pendingStep) {
+      const isStartStep =
+        Number(pendingStep.stepIndex) === 0 ||
+        (pendingStep.name || '').trim() === '开始'
+      if (isStartStep) {
+        return props.item?.creator?.id === currentUserId
+      }
       const approverIds = pendingStep.approverIds || []
       return approverIds.includes(currentUserId)
     }

@@ -745,7 +745,7 @@ const props = withDefaults(
 const isNew = computed(() => props.recordId === 'new')
 const apiOrigin = useApiOrigin()
 const authToken = useAuthCookie()
-const { activeUser } = useActiveUser()
+const { activeUser, isAdmin } = useActiveUser()
 const { triggerNotification } = useGlobalToast()
 const { hasFunctionalPerm } = useCustomPermissions()
 const { download: downloadBlobWithAuth, downloadAll } = useFileDownload()
@@ -907,11 +907,18 @@ const canSaveOrSubmitDraft = computed(() => {
     : hasFunctionalPerm(`${permPrefix.value}:edit`)
 })
 
+const isCreatorOrAdmin = computed(() => {
+  if (isAdmin.value) return true
+  const uid = activeUser.value?.id
+  const applicantId = record.value?.applicantId
+  return Boolean(uid && applicantId && applicantId === uid)
+})
+
 const isDraftEditable = computed(() => {
   if (isViewOnlyMode.value) return false
   if (!canSaveOrSubmitDraft.value) return false
   if (isNew.value) return true
-  return record.value?.canEditDraft === true
+  return record.value?.canEditDraft === true && isCreatorOrAdmin.value
 })
 
 const canCurrentUserApprove = computed(() => {

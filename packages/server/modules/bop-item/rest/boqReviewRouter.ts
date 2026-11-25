@@ -63,11 +63,33 @@ const getUserProfile = async (
 const isDraftStatus = (status: string | null | undefined) =>
   ['START', 'DRAFT', 'RETURNED'].includes(normalizeApprovalStatus(status))
 
+const isStartOrDraftStatus = (
+  status: string | null | undefined,
+  currentStep?: number | null,
+  currentStepName?: string | null
+) => {
+  if (isDraftStatus(status)) return true
+  const norm = normalizeApprovalStatus(status)
+  if (norm === 'PENDING' || norm === 'IN_REVIEW') {
+    return Number(currentStep) === 0 || String(currentStepName || '').trim() === '开始'
+  }
+  return false
+}
+
 const canEditDraft = (
-  detail: BoqReviewRecordDetailDto,
+  detail: Pick<
+    BoqReviewRecordDetailDto,
+    'approveStatus' | 'applicantId' | 'currentStep' | 'currentStepName'
+  >,
   userId: string,
   isAdmin: boolean
-) => isDraftStatus(detail.approveStatus) && (isAdmin || detail.applicantId === userId)
+) =>
+  isStartOrDraftStatus(
+    detail.approveStatus,
+    detail.currentStep,
+    detail.currentStepName
+  ) &&
+  (isAdmin || detail.applicantId === userId)
 
 const canApproveCurrentStep = (
   detail: BoqReviewRecordDetailDto,
@@ -332,11 +354,15 @@ export const registerBoqReviewRoutes = (app: Router): void => {
         const admin = isServerAdmin(req)
         const enrichedItems = items.map((item) => ({
           ...item,
-          canEditDraft:
-            isDraftStatus(item.approveStatus) && (admin || item.applicantId === userId),
+          canEditDraft: canEditDraft(item, userId, admin),
           canApprove:
             ['PENDING', 'IN_REVIEW'].includes(
               normalizeApprovalStatus(item.approveStatus)
+            ) &&
+            !isStartOrDraftStatus(
+              item.approveStatus,
+              item.currentStep,
+              item.currentStepName
             ) &&
             (admin ||
               isAssignedApprover(
@@ -491,15 +517,21 @@ export const registerBoqReviewRoutes = (app: Router): void => {
         }
 
         const profile = await getUserProfile(userId)
-        const permissions = {
-          canEditDraft: canEditDraft(detail, userId, isServerAdmin(req)),
-          canApprove: canApproveCurrentStep(
-            detail,
-            userId,
-            isServerAdmin(req),
-            profile.email,
-            profile.name
+        const admin = isServerAdmin(req)
+        const isStartStepPending =
+          ['PENDING', 'IN_REVIEW'].includes(
+            normalizeApprovalStatus(detail.approveStatus)
+          ) &&
+          isStartOrDraftStatus(
+            detail.approveStatus,
+            detail.currentStep,
+            detail.currentStepName
           )
+        const permissions = {
+          canEditDraft: canEditDraft(detail, userId, admin),
+          canApprove:
+            !isStartStepPending &&
+            canApproveCurrentStep(detail, userId, admin, profile.email, profile.name)
         }
         return res.status(200).json({
           record: { ...detail, ...permissions },
@@ -565,7 +597,11 @@ export const registerBoqReviewRoutes = (app: Router): void => {
           profile.email,
           profile.name
         )
-        const isDraft = isDraftStatus(detail.approveStatus)
+        const isDraft = isStartOrDraftStatus(
+          detail.approveStatus,
+          detail.currentStep,
+          detail.currentStepName
+        )
 
         if (isDraft) {
           if (!draft) {
@@ -648,6 +684,10 @@ export const registerBoqReviewRoutes = (app: Router): void => {
 
         if (!record) {
           return res.status(404).json({ error: '清单审核单据不存在' })
+        }
+
+        if (!isServerAdmin(req) && record.applicantId !== userId) {
+          return res.status(403).json({ error: '仅单据创建人或管理员可删除该单据' })
         }
 
         const binding = await db('approval_flow_bindings')

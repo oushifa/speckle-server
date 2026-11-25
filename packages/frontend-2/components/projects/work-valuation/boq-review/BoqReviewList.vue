@@ -68,7 +68,7 @@
             <div>申请人</div>
             <div class="text-center">申请日期</div>
             <div class="text-center">审核状态</div>
-            <div class="text-center">审核链 / 当前待审</div>
+            <div class="text-center">当前负责人</div>
             <div class="text-center">生效时间</div>
             <div class="text-center">附件</div>
             <div class="text-center">操作</div>
@@ -143,33 +143,12 @@
                 </span>
               </div>
 
-              <!-- 7. 审核链 / 当前待办 -->
+              <!-- 7. 当前负责人 -->
               <div
-                class="text-center truncate"
-                :title="buildApprovalHoverTitle(record)"
+                class="text-center truncate text-foreground"
+                :title="currentApproversText(record)"
               >
-                <div
-                  v-if="record.approvalChain && record.approvalChain.length"
-                  class="inline-flex items-center gap-1 text-[11px]"
-                >
-                  <template v-for="(step, sIdx) in record.approvalChain" :key="step.id">
-                    <span v-if="sIdx > 0" class="text-outline-3">›</span>
-                    <span
-                      :class="[
-                        step.status === 'APPROVED'
-                          ? 'text-success font-medium'
-                          : step.status === 'PENDING'
-                          ? 'text-primary font-bold bg-primary/10 px-1 py-0.2 rounded'
-                          : 'text-foreground-3'
-                      ]"
-                    >
-                      {{ step.name }}
-                    </span>
-                  </template>
-                </div>
-                <span v-else class="text-foreground-3 text-[11px]">
-                  {{ isDraft(record) ? '尚未送审' : '—' }}
-                </span>
+                {{ currentApproversText(record) }}
               </div>
 
               <!-- 8. 生效时间 -->
@@ -444,7 +423,7 @@ const props = defineProps<{
 const meta = computed(() => KIND_META[props.kind])
 const apiOrigin = useApiOrigin()
 const authToken = useAuthCookie()
-const { activeUser } = useActiveUser()
+const { activeUser, isAdmin } = useActiveUser()
 const { triggerNotification } = useGlobalToast()
 const { hasFunctionalPerm } = useCustomPermissions()
 const { download: downloadBlobWithAuth, downloadAll } = useFileDownload()
@@ -480,7 +459,15 @@ const isDraft = (record: BoqReviewRecord) => {
 }
 
 const isReturned = (record: BoqReviewRecord) => {
-  return String(record.approveStatus || '').toUpperCase() === 'RETURNED'
+  const s = String(record.approveStatus || '').toUpperCase()
+  if (s === 'RETURNED') return true
+  if (s === 'PENDING' || s === 'IN_REVIEW') {
+    return (
+      Number(record.currentStep) === 0 ||
+      String(record.currentStepName || '').trim() === '开始'
+    )
+  }
+  return false
 }
 
 const isEditableOrSubmittable = (record: BoqReviewRecord) => {
@@ -492,9 +479,23 @@ const isPending = (record: BoqReviewRecord) => {
   return s === 'PENDING' || s === 'IN_REVIEW'
 }
 
+const isCreatorOrAdmin = (record: BoqReviewRecord) => {
+  if (isAdmin.value) return true
+  const uid = activeUser.value?.id
+  return Boolean(uid && record.applicantId && record.applicantId === uid)
+}
+
+const currentApproversText = (record: BoqReviewRecord) => {
+  const names = (record.currentStepApprovers || [])
+    .map((n) => String(n || '').trim())
+    .filter(Boolean)
+  return names.length ? names.join(', ') : '-'
+}
+
 const canEditRecord = (record: BoqReviewRecord) => {
   return (
     isEditableOrSubmittable(record) &&
+    isCreatorOrAdmin(record) &&
     record.canEditDraft !== false &&
     hasFunctionalPerm(`${permPrefix.value}:edit`)
   )
@@ -503,6 +504,7 @@ const canEditRecord = (record: BoqReviewRecord) => {
 const canSubmitRecord = (record: BoqReviewRecord) => {
   return (
     isEditableOrSubmittable(record) &&
+    isCreatorOrAdmin(record) &&
     record.canEditDraft !== false &&
     (hasFunctionalPerm(`${permPrefix.value}:publish`) ||
       hasFunctionalPerm(`${permPrefix.value}:edit`))
@@ -512,6 +514,7 @@ const canSubmitRecord = (record: BoqReviewRecord) => {
 const canDeleteRecord = (record: BoqReviewRecord) => {
   return (
     isEditableOrSubmittable(record) &&
+    isCreatorOrAdmin(record) &&
     record.canEditDraft !== false &&
     hasFunctionalPerm(`${permPrefix.value}:delete`)
   )
@@ -538,24 +541,8 @@ const badgeClass = (record: BoqReviewRecord) => {
   }
 }
 
-const buildApprovalHoverTitle = (record: BoqReviewRecord) => {
-  if (!record.approvalChain || !record.approvalChain.length) {
-    return isDraft(record) ? '尚未提交送审' : '—'
-  }
-  const lines = record.approvalChain.map((step) => {
-    const approvers = step.approverNames?.length
-      ? ` [审批人: ${step.approverNames.join('、')}]`
-      : ''
-    const approved = step.approvedByNames?.length
-      ? ` (已通过: ${step.approvedByNames.join('、')})`
-      : ''
-    return `Step ${step.stepIndex} ${step.name}: ${step.status}${approvers}${approved}`
-  })
-  return lines.join('\n')
-}
-
 const canCurrentUserApprove = (record: BoqReviewRecord) => {
-  if (!isPending(record)) return false
+  if (!isPending(record) || isReturned(record)) return false
   if (typeof record.canApprove === 'boolean') return record.canApprove
   if (activeUser.value?.role === 'server:admin') return true
 

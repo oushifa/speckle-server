@@ -122,7 +122,8 @@
             <NuxtLink
               v-if="
                 hasFunctionalPerm('safety-civilization:edit') &&
-                (item.approveStatus === 'START' || item.approveStatus === 'RETURNED')
+                isEditableDraftOrReturned(item) &&
+                isCreatorOrAdmin(item)
               "
               :to="`/projects/${projectId}/work-valuation/safety-measure/${item.id}?mode=edit`"
               class="rounded p-1 text-primary transition-colors hover:text-primary-focus"
@@ -133,7 +134,8 @@
             <button
               v-if="
                 hasFunctionalPerm('safety-civilization:publish') &&
-                (item.approveStatus === 'START' || item.approveStatus === 'RETURNED')
+                canSubmitViaList(item) &&
+                isCreatorOrAdmin(item)
               "
               class="rounded p-1 text-success transition-colors hover:text-success-darker"
               title="送审"
@@ -144,7 +146,8 @@
             <button
               v-if="
                 hasFunctionalPerm('safety-civilization:delete') &&
-                (item.approveStatus === 'START' || item.approveStatus === 'RETURNED')
+                canSubmitViaList(item) &&
+                isCreatorOrAdmin(item)
               "
               class="rounded p-1 text-danger transition-colors hover:text-danger-darker"
               title="删除"
@@ -347,14 +350,42 @@ const route = useRoute()
 const projectId = computed(() => route.params.id as string)
 
 const apiOrigin = useApiOrigin()
-const { userId } = useActiveUser()
+const { userId, isAdmin } = useActiveUser()
 const { triggerNotification } = useGlobalToast()
 const { hasFunctionalPerm } = useCustomPermissions()
 
+const isCreatorOrAdmin = (item: any) => {
+  if (isAdmin.value) return true
+  const uid = userId.value
+  return Boolean(uid && item?.creator?.id && item.creator.id === uid)
+}
+
+const isStartStepPending = (item: any) => {
+  const status = String(item?.approveStatus || '').toUpperCase()
+  if (status !== 'PENDING' && status !== 'IN_REVIEW') return false
+  return (
+    item?.currentStepIndex === 0 ||
+    String(item?.currentStepName || '').trim() === '开始'
+  )
+}
+
+const isEditableDraftOrReturned = (item: any) => {
+  const status = String(item?.approveStatus || 'START').toUpperCase()
+  return status === 'START' || status === 'RETURNED' || isStartStepPending(item)
+}
+
+const canSubmitViaList = (item: any) => {
+  const status = String(item?.approveStatus || 'START').toUpperCase()
+  return status === 'START' || status === 'RETURNED'
+}
+
 const canApproveItem = (item: any) => {
   const status = String(item?.approveStatus || '').toUpperCase()
+  if (status !== 'PENDING' && status !== 'IN_REVIEW') return false
+  if (isStartStepPending(item)) {
+    return isCreatorOrAdmin(item)
+  }
   return (
-    (status === 'PENDING' || status === 'IN_REVIEW') &&
     Boolean(userId.value) &&
     Array.isArray(item?.currentStepApproverIds) &&
     item.currentStepApproverIds.includes(userId.value)
@@ -562,6 +593,7 @@ const submitFlowLoading = ref(false)
 const activeSubmitFlow = ref<any>(null)
 
 const triggerSubmitItem = async (item: any) => {
+  if (!isCreatorOrAdmin(item) || !canSubmitViaList(item)) return
   submitTargetItem.value = item
   submitRemark.value = ''
   submitConfirmOpen.value = true
@@ -630,6 +662,7 @@ const deleteConfirmOpen = ref(false)
 const itemToDelete = ref<any>(null)
 
 const deleteItem = (item: any) => {
+  if (!isCreatorOrAdmin(item) || !canSubmitViaList(item)) return
   itemToDelete.value = item
   deleteConfirmOpen.value = true
 }

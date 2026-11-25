@@ -34,7 +34,11 @@ import { getBlobsFactory } from '@/modules/blobstorage/repositories'
 import { authMiddlewareCreator } from '@/modules/shared/middleware'
 import { streamReadPermissionsPipelineFactory } from '@/modules/shared/authz'
 import { createBusboy } from '@/modules/blobstorage/rest/busboy'
-import { BadRequestError, UnauthorizedError } from '@/modules/shared/errors'
+import {
+  BadRequestError,
+  ForbiddenError,
+  UnauthorizedError
+} from '@/modules/shared/errors'
 import { adminOverrideEnabled } from '@/modules/shared/helpers/envHelper'
 import { ensureError, Roles } from '@speckle/shared'
 import cryptoRandomString from 'crypto-random-string'
@@ -98,6 +102,23 @@ const serviceCreator = 'quality-acceptance-import-service'
 
 const hasServerAdminOverride = (req: Request) =>
   adminOverrideEnabled() && req.context.role === Roles.Server.Admin
+
+const isServerAdminRole = (req: Request) => req.context.role === Roles.Server.Admin
+
+const isStartStepRow = (step: { stepIndex?: number | null; name?: string | null }) =>
+  Number(step?.stepIndex) === 0 || String(step?.name || '').trim() === '开始'
+
+const assertRecordCreatorOrAdmin = (params: {
+  creatorId: string | null | undefined
+  userId: string
+  isAdmin: boolean
+  message: string
+}) => {
+  if (params.isAdmin) return
+  if (!params.creatorId || params.creatorId !== params.userId) {
+    throw new ForbiddenError(params.message)
+  }
+}
 
 const normalizeApprovalStatus = (status: string | null | undefined) =>
   String(status || 'START')
@@ -872,7 +893,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
     projectDb: any,
     measurementId: string,
     userId: string,
-    isAdminOverride = false
+    isAdmin = false
   ) => {
     const measurement = await projectDb('monthly_measurements')
       .where('id', measurementId)
@@ -881,8 +902,18 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       throw new BadRequestError('月度验工不存在')
     }
 
-    const isDraft = !measurement.approveStatus || measurement.approveStatus === 'START'
+    const normalizedStatus = normalizeApprovalStatus(measurement.approveStatus)
+    const isDraft =
+      !measurement.approveStatus ||
+      normalizedStatus === 'START' ||
+      normalizedStatus === 'RETURNED'
     if (isDraft) {
+      assertRecordCreatorOrAdmin({
+        creatorId: measurement.creator,
+        userId,
+        isAdmin,
+        message: '仅单据创建人或管理员可编辑月度验工'
+      })
       return {
         measurement,
         pendingStep: null
@@ -900,16 +931,20 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         throw new BadRequestError('当前无可编辑的审批流节点')
       }
 
-      // 管理员拥有与当前待办人相同的权限：跳过「必须是当前步骤审批负责人」的校验，
-      // 但仍受当前步骤角色列（checkWritePermission 中步骤名匹配）约束
-      if (
-        !isAdminOverride &&
+      if (isStartStepRow(pendingStep)) {
+        assertRecordCreatorOrAdmin({
+          creatorId: measurement.creator,
+          userId,
+          isAdmin,
+          message: '仅单据创建人或管理员可在退回开始节点后编辑月度验工'
+        })
+      } else if (
+        !isAdmin &&
         pendingStep.approverIds &&
-        pendingStep.approverIds.length > 0
+        pendingStep.approverIds.length > 0 &&
+        !pendingStep.approverIds.includes(userId)
       ) {
-        if (!pendingStep.approverIds.includes(userId)) {
-          throw new BadRequestError('您不是当前步骤的审批负责人')
-        }
+        throw new BadRequestError('您不是当前步骤的审批负责人')
       }
 
       return {
@@ -941,7 +976,11 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       userId,
       isAdminOverride
     )
-    const isDraft = !measurement.approveStatus || measurement.approveStatus === 'START'
+    const normalizedStatus = normalizeApprovalStatus(measurement.approveStatus)
+    const isDraft =
+      !measurement.approveStatus ||
+      normalizedStatus === 'START' ||
+      normalizedStatus === 'RETURNED'
     if (isDraft) {
       if (requiredRole === 'contractor') {
         return true
@@ -1099,12 +1138,18 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           // 3. 查询当前负责人
           let currentStepApprovers: string[] = []
           let currentStepApproverIds: string[] = []
+          let currentStepIndex: number | null = null
+          let currentStepName = ''
           if (actualFlowInstanceId) {
             const pendingStep = await db('approval_flow_instance_steps')
               .where('instanceId', actualFlowInstanceId)
               .andWhere('status', 'PENDING')
               .orderBy('stepIndex', 'asc')
               .first()
+            if (pendingStep) {
+              currentStepIndex = Number(pendingStep.stepIndex ?? null)
+              currentStepName = String(pendingStep.name || '')
+            }
             if (
               pendingStep &&
               pendingStep.approverIds &&
@@ -1127,6 +1172,8 @@ export const qualityAcceptanceRouterFactory = (): Router => {
             flowInstanceId: actualFlowInstanceId,
             creator: creatorUser,
             totalAmount,
+            currentStepIndex,
+            currentStepName,
             currentStepApprovers,
             currentStepApproverIds
           }
@@ -1525,6 +1572,13 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       if (!existing || existing.project_id !== projectId) {
         return res.status(404).json({ error: '月度验工不存在' })
       }
+      const userId = req.context.userId!
+      assertRecordCreatorOrAdmin({
+        creatorId: existing.creator,
+        userId,
+        isAdmin: isServerAdminRole(req),
+        message: '仅单据创建人或管理员可编辑月度验工'
+      })
 
       const mergeInput = parseSafetyMeasureMergeInput(body)
       // 未提供该字段的客户端（如详情页编辑）保持原值，避免误清空
@@ -1893,6 +1947,12 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       if (!measurement) {
         return res.status(404).json({ error: '月度验工不存在' })
       }
+      assertRecordCreatorOrAdmin({
+        creatorId: measurement.creator,
+        userId,
+        isAdmin: isServerAdminRole(req),
+        message: '仅单据创建人或管理员可删除月度验工'
+      })
       const binding = await db('approval_flow_bindings')
         .where('subjectKey', `monthly_measurements:${id}`)
         .select('status', 'currentInstanceId')
@@ -1958,6 +2018,12 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       if (!measurement || measurement.project_id !== projectId) {
         return res.status(404).json({ error: '月度验工不存在' })
       }
+      assertRecordCreatorOrAdmin({
+        creatorId: measurement.creator,
+        userId: req.context.userId!,
+        isAdmin: isServerAdminRole(req),
+        message: '仅单据创建人或管理员可修改关联配置'
+      })
 
       const binding = await db('approval_flow_bindings')
         .where('subjectKey', `monthly_measurements:${id}`)
@@ -2054,6 +2120,12 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       if (!measurement || measurement.project_id !== projectId) {
         return res.status(404).json({ error: '月度验工不存在' })
       }
+      assertRecordCreatorOrAdmin({
+        creatorId: measurement.creator,
+        userId: req.context.userId!,
+        isAdmin: isServerAdminRole(req),
+        message: '仅单据创建人或管理员可修改并入配置'
+      })
 
       // 以单据自身状态判断是否可编辑。
       // 注意：不能用 approval_flow_bindings.status —— 流程被"重置未送审"后 binding 会残留
@@ -2221,7 +2293,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           id,
           userId,
           requiredRole,
-          hasServerAdminOverride(req)
+          isServerAdminRole(req) || hasServerAdminOverride(req)
         )
       }
 
@@ -2413,7 +2485,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
             id,
             userId,
             requiredRole,
-            hasServerAdminOverride(req)
+            isServerAdminRole(req) || hasServerAdminOverride(req)
           )
         }
 
@@ -2709,7 +2781,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
               id,
               userId,
               role,
-              hasServerAdminOverride(req)
+              isServerAdminRole(req) || hasServerAdminOverride(req)
             )
             hasPermission = true
           } catch (err) {
@@ -3015,7 +3087,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
               id,
               userId,
               role,
-              hasServerAdminOverride(req)
+              isServerAdminRole(req) || hasServerAdminOverride(req)
             )
             hasPermission = true
             break
@@ -3043,7 +3115,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           projectDb,
           id,
           userId,
-          hasServerAdminOverride(req)
+          isServerAdminRole(req) || hasServerAdminOverride(req)
         )
       }
 
@@ -3080,6 +3152,12 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       if (!measurement) {
         return res.status(404).json({ error: '月度验工不存在' })
       }
+      assertRecordCreatorOrAdmin({
+        creatorId: measurement.creator,
+        userId,
+        isAdmin: isServerAdminRole(req),
+        message: '仅单据创建人或管理员可删除月度验工'
+      })
 
       // 2. 校验流程节点：只有处于 START（草稿/开始）状态才可以删除
       const binding = await db('approval_flow_bindings')
@@ -3099,7 +3177,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         id,
         userId,
         'contractor',
-        hasServerAdminOverride(req)
+        isServerAdminRole(req) || hasServerAdminOverride(req)
       )
 
       // 4. 获取要解除的质量验收表单并确认已被当前验工单占用
@@ -3426,6 +3504,12 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       if (!existing) {
         return res.status(404).json({ error: '月度验工不存在' })
       }
+      assertRecordCreatorOrAdmin({
+        creatorId: existing.creator,
+        userId,
+        isAdmin: isServerAdminRole(req),
+        message: '仅单据创建人或管理员可发起月度验工审核'
+      })
 
       // 校验关联的审批绑定
       const binding = await db('approval_flow_bindings')
@@ -3674,15 +3758,26 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       | 'headquarters_approver'
       | 'engineering'
       | 'engineering_approver'
-      | 'contract'
+      | 'contract',
+    isAdmin = false
   ) => {
     const measure = await projectDb('safety_measures').where('id', measureId).first()
     if (!measure) {
       throw new BadRequestError('安全文明措施费单据不存在')
     }
 
-    const isDraft = !measure.approveStatus || measure.approveStatus === 'START'
+    const normalizedStatus = normalizeApprovalStatus(measure.approveStatus)
+    const isDraft =
+      !measure.approveStatus ||
+      normalizedStatus === 'START' ||
+      normalizedStatus === 'RETURNED'
     if (isDraft) {
+      assertRecordCreatorOrAdmin({
+        creatorId: measure.creator,
+        userId,
+        isAdmin,
+        message: '仅单据创建人或管理员可编辑安全文明措施费'
+      })
       if (requiredRole === 'contractor') {
         return true
       }
@@ -3700,10 +3795,20 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         throw new BadRequestError('当前无可编辑的审批流节点')
       }
 
-      if (pendingStep.approverIds && pendingStep.approverIds.length > 0) {
-        if (!pendingStep.approverIds.includes(userId)) {
-          throw new BadRequestError('您不是当前步骤的审批负责人')
-        }
+      if (isStartStepRow(pendingStep)) {
+        assertRecordCreatorOrAdmin({
+          creatorId: measure.creator,
+          userId,
+          isAdmin,
+          message: '仅单据创建人或管理员可在退回开始节点后编辑安全文明措施费'
+        })
+      } else if (
+        !isAdmin &&
+        pendingStep.approverIds &&
+        pendingStep.approverIds.length > 0 &&
+        !pendingStep.approverIds.includes(userId)
+      ) {
+        throw new BadRequestError('您不是当前步骤的审批负责人')
       }
 
       const stepName = (pendingStep.name || '').trim()
@@ -3965,6 +4070,8 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           // 获取当前步骤负责人
           let currentStepApprovers: string[] = []
           let currentStepApproverIds: string[] = []
+          let currentStepIndex: number | null = null
+          let currentStepName = ''
           let actualApproveStatus = item.approveStatus || 'START'
           let actualFlowInstanceId = item.flowInstanceId
 
@@ -3985,6 +4092,10 @@ export const qualityAcceptanceRouterFactory = (): Router => {
               .andWhere('status', 'PENDING')
               .orderBy('stepIndex', 'asc')
               .first()
+            if (pendingStep) {
+              currentStepIndex = Number(pendingStep.stepIndex ?? null)
+              currentStepName = String(pendingStep.name || '')
+            }
             if (pendingStep?.approverIds?.length) {
               currentStepApproverIds = pendingStep.approverIds
               const users = await db('users')
@@ -4001,6 +4112,8 @@ export const qualityAcceptanceRouterFactory = (): Router => {
             creator: creatorUser,
             totalAmount,
             cumulativeAmount,
+            currentStepIndex,
+            currentStepName,
             currentStepApprovers,
             currentStepApproverIds
           }
@@ -4730,7 +4843,11 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         | 'engineering'
         | 'engineering_approver'
         | 'contract' = 'contractor'
-      const isDraft = !measure.approveStatus || measure.approveStatus === 'START'
+      const normalizedMeasureStatus = normalizeApprovalStatus(measure.approveStatus)
+      const isDraft =
+        !measure.approveStatus ||
+        normalizedMeasureStatus === 'START' ||
+        normalizedMeasureStatus === 'RETURNED'
 
       // 当前待办节点名称，用于合同/总监类角色的细分校验
       let pendingStepName = ''
@@ -4830,7 +4947,13 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         }
       }
 
-      await checkSafetyWritePermission(projectDb, id, userId, currentRole)
+      await checkSafetyWritePermission(
+        projectDb,
+        id,
+        userId,
+        currentRole,
+        isServerAdminRole(req) || hasServerAdminOverride(req)
+      )
 
       // 保存明细行数量与金额（只更新有权更新的角色列）
       const itemsPayload = body.items || []
@@ -4994,6 +5117,12 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       if (!measure) {
         return res.status(404).json({ error: '安全文明措施费单据不存在' })
       }
+      assertRecordCreatorOrAdmin({
+        creatorId: measure.creator,
+        userId,
+        isAdmin: isServerAdminRole(req),
+        message: '仅单据创建人或管理员可删除安全文明措施费'
+      })
       await assertSafetyMeasureNotAutoGenerated(projectDb, id)
 
       const binding = await db('approval_flow_bindings')
@@ -5060,6 +5189,12 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       if (!measure) {
         return res.status(404).json({ error: '安全文明措施费单据不存在' })
       }
+      assertRecordCreatorOrAdmin({
+        creatorId: measure.creator,
+        userId,
+        isAdmin: isServerAdminRole(req),
+        message: '仅单据创建人或管理员可发起安全文明措施费审核'
+      })
       await assertSafetyMeasureNotAutoGenerated(projectDb, id)
 
       const binding = await db('approval_flow_bindings')

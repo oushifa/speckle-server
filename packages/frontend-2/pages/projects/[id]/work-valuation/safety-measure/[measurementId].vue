@@ -2050,7 +2050,6 @@ const { hasFunctionalPerm } = useCustomPermissions()
 const route = useRoute()
 const projectId = computed(() => route.params.id as string)
 const measurementId = computed(() => route.params.measurementId as string)
-const isReadOnly = computed(() => route.query.mode !== 'edit')
 
 // 查询项目信息（用于显示元数据大标题）
 const { result: projectResult } = useQuery(
@@ -2185,6 +2184,30 @@ const { result: projectTeamResult } = useQuery(projectTeamForAdminFlowQuery, () 
   id: projectId.value
 }))
 
+const isMeasureCreatorOrAdmin = computed(() => {
+  if (isServerAdmin.value) return true
+  const uid = userId.value
+  return Boolean(uid && creatorId.value && creatorId.value === uid)
+})
+
+const isEditableAsStartApprover = computed(() => {
+  const flow = flowInstance.value
+  if (!flow || flow.status !== 'PENDING') return false
+  const pendingStep = flow.steps?.find((s: any) => s.status === 'PENDING')
+  if (!pendingStep) return false
+  const isStart =
+    Number(pendingStep.stepIndex) === 0 || (pendingStep.name || '').trim() === '开始'
+  if (!isStart) return false
+  return isMeasureCreatorOrAdmin.value
+})
+
+const isReadOnly = computed(
+  () =>
+    !isServerAdmin.value &&
+    ((route.query.mode !== 'edit' && !isEditableAsStartApprover.value) ||
+      isAdminOperationMode.value)
+)
+
 // 权限判断
 const permissions = computed(() => {
   const result = {
@@ -2198,12 +2221,13 @@ const permissions = computed(() => {
   const currentUserId = userId.value
   if (!currentUserId) return result
 
+  const normalizedStatus = String(approveStatus.value || 'START').toUpperCase()
   const isDraft =
     !approveStatus.value ||
-    approveStatus.value === 'START' ||
-    approveStatus.value === 'RETURNED'
+    normalizedStatus === 'START' ||
+    normalizedStatus === 'RETURNED'
   if (isDraft) {
-    if (creatorId.value === currentUserId) {
+    if (isMeasureCreatorOrAdmin.value) {
       result.contractor = true
     }
     return result
@@ -2220,7 +2244,17 @@ const permissions = computed(() => {
         .map((u: any) => u?.id)
         .filter(Boolean)
 
+      const isStart = Number(pendingStep.stepIndex) === 0 || stepName === '开始'
+
+      if (isStart) {
+        if (isMeasureCreatorOrAdmin.value) {
+          result.contractor = true
+        }
+        return result
+      }
+
       const isApprover =
+        isServerAdmin.value ||
         (!approverIds.length && !approverUsers.length) ||
         approverIds.includes(currentUserId) ||
         approverUsers.includes(currentUserId)
@@ -2244,8 +2278,7 @@ const permissions = computed(() => {
               '发起节点',
               '草稿'
             ]
-          ) ||
-          pendingStep.stepIndex === 0
+          )
         ) {
           result.contractor = true
         }
@@ -2393,11 +2426,12 @@ const canEditRemark = computed(() => isEditable.value)
 const isTodoUser = computed(() => {
   if (isReadOnly.value || isAdminOperationMode.value) return false
   if (flowInstance.value?.status !== 'PENDING') return false
+  if (isStartStep.value) return isMeasureCreatorOrAdmin.value
   const step = flowInstance.value.steps?.find((s: any) => s.status === 'PENDING')
   if (!step) return false
   const uid = userId.value || ''
   if (!step.approverIds || !step.approverIds.length) return true
-  return step.approverIds.includes(uid)
+  return isServerAdmin.value || step.approverIds.includes(uid)
 })
 
 const isCreator = computed(() => {
@@ -3682,7 +3716,9 @@ const rejectTargetSteps = computed(() => {
 const isStartStep = computed(() => {
   if (!flowInstance.value) return false
   const step = flowInstance.value.steps?.find((s: any) => s.status === 'PENDING')
-  return step ? step.stepIndex === 0 : false
+  return step
+    ? Number(step.stepIndex) === 0 || (step.name || '').trim() === '开始'
+    : false
 })
 
 const rejectDialogButtons = computed((): LayoutDialogButton[] => [

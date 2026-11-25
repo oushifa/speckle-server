@@ -475,10 +475,12 @@ export default {
       const currentStep = await getApprovalFlowCurrentStepFactory({ db })(
         args.input.instanceId
       )
+      const isStartStepAdmin = currentStep?.stepIndex === 0 && isServerAdmin(ctx)
       if (
         currentStep?.approverIds?.length &&
         !currentStep.approverIds.includes(userId) &&
-        !forceByAdmin
+        !forceByAdmin &&
+        !isStartStepAdmin
       ) {
         throw new BadRequestError('Current user is not assigned to this step')
       }
@@ -488,7 +490,7 @@ export default {
         targetStatus: ApprovalFlowInstanceStatus.Approved,
         comment: args.input.comment,
         nextStepApproverIds: args.input.nextStepApproverIds || null,
-        forceByAdmin
+        forceByAdmin: forceByAdmin || isStartStepAdmin
       })
       await syncBindingStatusFromInstanceFactory({ db })({
         instanceId: args.input.instanceId,

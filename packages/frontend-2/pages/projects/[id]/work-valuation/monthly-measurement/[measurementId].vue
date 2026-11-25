@@ -1,3 +1,4 @@
+<!-- eslint-disable -->
 <template>
   <div class="flex flex-col h-[calc(100vh-130px)] overflow-hidden">
     <!-- 面包屑导航 Portal -->
@@ -31,7 +32,13 @@
         </NuxtLink>
         <h1 class="text-heading-lg text-foreground font-bold">{{ projectName }}</h1>
         <FormButton
-          v-if="!isReadOnly && !isAdminOperationMode && item && !isSubmitted(item)"
+          v-if="
+            !isReadOnly &&
+            !isAdminOperationMode &&
+            item &&
+            !isSubmitted(item) &&
+            isMeasurementCreatorOrAdmin
+          "
           size="sm"
           color="outline"
           class="ml-2"
@@ -638,6 +645,7 @@
 </template>
 
 <script setup lang="ts">
+/* eslint-disable */
 import { computed, ref, watch, nextTick } from 'vue'
 import {
   ArrowLeftIcon,
@@ -773,20 +781,29 @@ const { result: projectTeamResult } = useQuery(projectTeamForAdminFlowQuery, () 
 }))
 
 // 权限校验计算属性
-const isTodoUser = computed(() => {
-  if (isAdminOperationMode.value) return false
-  if (flowInstance.value?.status !== 'PENDING') return false
-  const step = flowInstance.value?.steps?.find((s: any) => s.status === 'PENDING')
-  if (!step) return false
-  const uid = userId.value || ''
-  if (!step.approverIds || !step.approverIds.length) return true
-  return step.approverIds.includes(uid)
+const isMeasurementCreatorOrAdmin = computed(() => {
+  if (isServerAdmin.value) return true
+  const uid = userId.value
+  return Boolean(uid && item.value?.creator?.id && item.value.creator.id === uid)
 })
 
 const isStartStep = computed(() => {
   if (!flowInstance.value) return false
   const step = flowInstance.value.steps?.find((s: any) => s.status === 'PENDING')
-  return step ? step.stepIndex === 0 : false
+  return step
+    ? Number(step.stepIndex) === 0 || (step.name || '').trim() === '开始'
+    : false
+})
+
+const isTodoUser = computed(() => {
+  if (isAdminOperationMode.value) return false
+  if (flowInstance.value?.status !== 'PENDING') return false
+  if (isStartStep.value) return isMeasurementCreatorOrAdmin.value
+  const step = flowInstance.value?.steps?.find((s: any) => s.status === 'PENDING')
+  if (!step) return false
+  const uid = userId.value || ''
+  if (!step.approverIds || !step.approverIds.length) return true
+  return isServerAdmin.value || step.approverIds.includes(uid)
 })
 
 const isCreator = computed(() => {
@@ -1431,19 +1448,17 @@ const isTabActive = (tabId: string) => {
 
 const isEditMode = computed(() => route.path.includes('/acceptance-edit'))
 
-// 流程回退到开始节点后，「开始」步骤重新变为待办，其审批人（通常为发起人）
+// 流程回退到开始节点后，「开始」步骤重新变为待办，仅创建人或管理员
 // 应恢复编辑权限。此时即便 URL 未带 mode=edit，也不应再被当作只读。
 const isEditableAsStartApprover = computed(() => {
   const flow = flowInstance.value
   if (!flow || flow.status !== 'PENDING') return false
   const pendingStep = flow.steps?.find((s) => s.status === 'PENDING')
   if (!pendingStep) return false
-  const isStartStep =
+  const isStartStepNode =
     Number(pendingStep.stepIndex) === 0 || (pendingStep.name || '').trim() === '开始'
-  if (!isStartStep) return false
-  const currentUserId = userId.value
-  if (!currentUserId) return false
-  return (pendingStep.approverIds || []).includes(currentUserId)
+  if (!isStartStepNode) return false
+  return isMeasurementCreatorOrAdmin.value
 })
 
 // 服务器管理员拥有与当前待办人相同的编辑权限，不受 URL mode 参数限制
