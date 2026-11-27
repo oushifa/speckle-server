@@ -13,7 +13,12 @@ from specklepy.transports.server import (
     ServerTransport,  # pyright: ignore[reportMissingTypeStubs]
 )
 
-from skp_importer.client import create_version, setup_client, update_progress
+from skp_importer.client import (
+    create_version,
+    setup_client,
+    update_progress,
+    upload_blob,
+)
 from skp_importer.domain import (
     FileimportError,
     FileimportPayload,
@@ -130,11 +135,22 @@ def process_job(workdir_path: str, job_payload_json: str) -> None:
             28, "opening_skp", "Opening and parsing SketchUp model", True
         )
 
+        def _upload_texture(file_name: str, data: bytes, mime_type: str) -> str:
+            return upload_blob(
+                server_url=payload.server_url,
+                token=payload.token,
+                project_id=payload.project_id,
+                file_name=file_name,
+                data=data,
+                content_type=mime_type,
+            )
+
         stable_root_id = payload.model_id
         parser = SkpParser(
             local_file,
             stable_root_id=stable_root_id,
             progress_callback=progress_reporter.report,
+            texture_uploader=_upload_texture,
         )
 
         parse_start = time()

@@ -113,3 +113,31 @@ def create_version(
     if not version_id:
         raise ValueError("CreateVersion did not return version id")
     return version_id
+
+
+def upload_blob(
+    *,
+    server_url: str,
+    token: str,
+    project_id: str,
+    file_name: str,
+    data: bytes,
+    content_type: str = "application/octet-stream",
+) -> str:
+    """Upload binary data as a Speckle blob and return its ``blobId``."""
+    blob_url = f"{server_url.rstrip('/')}/api/stream/{project_id}/blob"
+    res = requests.post(
+        blob_url,
+        headers={"Authorization": f"Bearer {token}"},
+        files={"blob": (file_name, data, content_type)},
+        timeout=120,
+    )
+    res.raise_for_status()
+    upload_results = res.json().get("uploadResults") or []
+    if not upload_results:
+        raise ValueError("Blob upload did not return any uploadResults")
+    first = upload_results[0]
+    if first.get("uploadStatus") != 1 or not first.get("blobId"):
+        error_msg = first.get("uploadError") or "Blob upload failed"
+        raise ValueError(error_msg)
+    return str(first["blobId"])

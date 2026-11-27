@@ -314,4 +314,189 @@ def test_skp_collection_and_mesh_detachment():
     assert len(transport.objects) >= 3
 
 
+def test_skp_parser_uploads_diffuse_texture_and_uvs(monkeypatch):
+    from types import SimpleNamespace
+
+    import openskp
+
+    fake_scene = SimpleNamespace(
+        textures=[
+            SimpleNamespace(
+                data=b"\xff\xd8\xff\xe0fakejpeg",
+                mime_type="image/jpeg",
+                filename=r"C:\Users\Test\Desktop\Sycamore5.jpg",
+            )
+        ],
+        gltf_materials=[
+            {
+                "name": "Sycamore1",
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": [0.8, 0.82, 0.79, 0.75],
+                    "baseColorTexture": {"index": 0},
+                    "roughnessFactor": 0.8,
+                    "metallicFactor": 0.0,
+                },
+            },
+            {
+                "name": "PlainColor",
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": [0.5, 0.5, 0.5, 1.0],
+                    "roughnessFactor": 0.5,
+                    "metallicFactor": 0.0,
+                },
+            },
+        ],
+        glb_primitives=[
+            SimpleNamespace(
+                positions=[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                indices=[0, 1, 2],
+                normals=[0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+                uvs=[0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+                material_index=0,
+                geom_name="tree_quad",
+            ),
+            SimpleNamespace(
+                positions=[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                indices=[0, 1, 2],
+                normals=None,
+                uvs=[0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+                material_index=1,
+                geom_name="plain_tri",
+            ),
+        ],
+        mesh_index={
+            "tree_quad": SimpleNamespace(
+                layer="树3",
+                name="树叶",
+                definition_name="Component#11",
+                path="ROOT/树3",
+            ),
+            "plain_tri": SimpleNamespace(
+                layer="Layer0", name="Plain", definition_name="", path="ROOT"
+            ),
+        },
+    )
+
+    class FakeSkpFile:
+        def __init__(self, _path):
+            pass
+
+        def build_scene(self):
+            return fake_scene
+
+    monkeypatch.setattr(openskp, "SkpFile", FakeSkpFile)
+
+    uploaded_calls = []
+
+    def mock_uploader(file_name: str, data: bytes, mime_type: str) -> str:
+        uploaded_calls.append((file_name, data, mime_type))
+        return "blob_tree_001"
+
+    skp_header = b"\x00" * 8 + "{24.0.0}".encode("utf-16-le") + b"\x00" * 0x60
+    with tempfile.TemporaryDirectory() as tmpdir:
+        skp_path = Path(tmpdir) / "tree.skp"
+        skp_path.write_bytes(skp_header)
+
+        parser = SkpParser(
+            skp_path, stable_root_id="root_1", texture_uploader=mock_uploader
+        )
+        root = parser.parse()
+
+    assert uploaded_calls == [
+        ("Sycamore5.jpg", b"\xff\xd8\xff\xe0fakejpeg", "image/jpeg")
+    ]
+    layers = {col["name"]: col["elements"] for col in root["elements"]}
+    tree_mesh = layers["树3"][0]
+    assert tree_mesh["textureCoordinates"] == [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    assert tree_mesh["renderMaterial"]["diffuseTexture"] == {
+        "blobId": "blob_tree_001",
+        "mimeType": "image/jpeg",
+        "fileName": "Sycamore5.jpg",
+    }
+
+    plain_mesh = layers["Layer0"][0]
+    assert getattr(plain_mesh, "textureCoordinates", None) is None
+    assert getattr(plain_mesh["renderMaterial"], "diffuseTexture", None) is None
+
+    # Failing texture_uploader degrades gracefully without failing parse
+    def failing_uploader(_file_name: str, _data: bytes, _mime_type: str) -> str:
+        raise RuntimeError("upload error")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        skp_path = Path(tmpdir) / "tree.skp"
+        skp_path.write_bytes(skp_header)
+        parser = SkpParser(
+            skp_path, stable_root_id="root_2", texture_uploader=failing_uploader
+        )
+        root_fallback = parser.parse()
+
+    layers_fb = {col["name"]: col["elements"] for col in root_fallback["elements"]}
+    fb_mesh = layers_fb["树3"][0]
+    assert fb_mesh["textureCoordinates"] == [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    assert getattr(fb_mesh["renderMaterial"], "diffuseTexture", None) is None
+
+
+def test_upload_blob_success_and_errors(monkeypatch):
+    from unittest.mock import Mock
+
+    import requests
+
+    from skp_importer.client import upload_blob
+
+    captured = {}
+
+    def fake_post(url, headers=None, files=None, timeout=None):
+        captured["url"] = url
+        captured["headers"] = headers
+        captured["files"] = files
+        captured["timeout"] = timeout
+        resp = Mock()
+        resp.raise_for_status = Mock()
+        resp.json = Mock(
+            return_value={
+                "uploadResults": [
+                    {"blobId": "abc123", "fileName": "Sycamore5.jpg", "uploadStatus": 1}
+                ]
+            }
+        )
+        return resp
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    blob_id = upload_blob(
+        server_url="http://localhost:3000/",
+        token="tok_xyz",
+        project_id="proj_1",
+        file_name="Sycamore5.jpg",
+        data=b"imgbytes",
+        content_type="image/jpeg",
+    )
+    assert blob_id == "abc123"
+    assert captured["url"] == "http://localhost:3000/api/stream/proj_1/blob"
+    assert captured["headers"] == {"Authorization": "Bearer tok_xyz"}
+    assert captured["files"] == {"blob": ("Sycamore5.jpg", b"imgbytes", "image/jpeg")}
+
+    def fake_post_error(*_args, **_kwargs):
+        resp = Mock()
+        resp.raise_for_status = Mock()
+        resp.json = Mock(
+            return_value={
+                "uploadResults": [
+                    {"uploadStatus": 2, "uploadError": "File size limit reached"}
+                ]
+            }
+        )
+        return resp
+
+    monkeypatch.setattr(requests, "post", fake_post_error)
+    with pytest.raises(ValueError, match="File size limit reached"):
+        upload_blob(
+            server_url="http://localhost:3000",
+            token="tok_xyz",
+            project_id="proj_1",
+            file_name="Sycamore5.jpg",
+            data=b"imgbytes",
+        )
+
+
+
 

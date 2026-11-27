@@ -13,6 +13,24 @@ from specklepy.objects.base import Base  # pyright: ignore[reportMissingTypeStub
 from skp_importer.openskp_compat import patch_openskp
 
 ProgressCallback = Callable[[int | None, str | None, str | None, bool], None]
+TextureUploader = Callable[[str, bytes, str], str]
+
+_MIME_TO_EXT: dict[str, str] = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+
+
+def _normalize_texture_filename(raw_name: str, mime_type: str, index: int) -> str:
+    """Return a clean basename for a texture file, handling Windows paths."""
+    ext = _MIME_TO_EXT.get(mime_type, ".bin")
+    cleaned = (raw_name or "").replace("\\", "/").strip()
+    name = Path(cleaned).name if cleaned else ""
+    if not name:
+        return f"texture_{index}{ext}"
+    return name
 
 # openskp decodes the classic MFC CArchive container of SketchUp 2013-2020
 # (file versions 13-20) and the modern VFF/ZIP container of SketchUp 2021+
@@ -69,6 +87,7 @@ def _create_render_material(
     roughness: float = 0.5,
     metalness: float = 0.0,
     application_id: str | None = None,
+    diffuse_texture: dict[str, str] | None = None,
 ) -> Base:
     mat = Base()
     mat["speckle_type"] = "Objects.Other.RenderMaterial"
@@ -79,6 +98,8 @@ def _create_render_material(
     mat["metalness"] = float(metalness)
     if application_id:
         mat["applicationId"] = application_id
+    if diffuse_texture:
+        mat["diffuseTexture"] = diffuse_texture
     return mat
 
 
@@ -92,6 +113,7 @@ def _create_mesh(
     material: Base | None = None,
     layer_name: str | None = None,
     vertex_normals: list[float] | None = None,
+    texture_coordinates: list[float] | None = None,
 ) -> Base:
     mesh = Base()
     mesh["speckle_type"] = "Objects.Geometry.Mesh"
@@ -101,8 +123,15 @@ def _create_mesh(
         "faces": 62500,
         "colors": 62500,
         "vertexNormals": 31250,
+        "textureCoordinates": 62500,
     }
-    mesh._detachable = {"vertices", "faces", "colors", "vertexNormals"}
+    mesh._detachable = {
+        "vertices",
+        "faces",
+        "colors",
+        "vertexNormals",
+        "textureCoordinates",
+    }
     if name:
         mesh["name"] = name
     if layer_name:
@@ -114,6 +143,8 @@ def _create_mesh(
         mesh["renderMaterial"] = material
     if vertex_normals:
         mesh["vertexNormals"] = vertex_normals
+    if texture_coordinates:
+        mesh["textureCoordinates"] = texture_coordinates
     return mesh
 
 
@@ -146,10 +177,12 @@ class SkpParser:
         *,
         stable_root_id: str,
         progress_callback: ProgressCallback | None = None,
+        texture_uploader: TextureUploader | None = None,
     ) -> None:
         self.file_path = Path(file_path)
         self.stable_root_id = stable_root_id
         self.progress_callback = progress_callback
+        self.texture_uploader = texture_uploader
         self.units = "m"
 
     def parse(self) -> Base:
@@ -243,9 +276,35 @@ class SkpParser:
 
             mesh_index = getattr(scene, "mesh_index", {}) or {}
             gltf_materials = getattr(scene, "gltf_materials", []) or []
+            scene_textures = getattr(scene, "textures", []) or []
+
+            uploaded_textures: dict[int, dict[str, str]] = {}
+            if self.texture_uploader and scene_textures:
+                for tex_idx, tex_obj in enumerate(scene_textures):
+                    tex_data = getattr(tex_obj, "data", None)
+                    if not tex_data:
+                        continue
+                    mime_type = getattr(tex_obj, "mime_type", None) or "image/png"
+                    raw_name = getattr(tex_obj, "filename", "") or ""
+                    file_name = _normalize_texture_filename(
+                        raw_name, mime_type, tex_idx
+                    )
+                    try:
+                        blob_id = self.texture_uploader(file_name, tex_data, mime_type)
+                        uploaded_textures[tex_idx] = {
+                            "blobId": blob_id,
+                            "mimeType": mime_type,
+                            "fileName": file_name,
+                        }
+                    except Exception as ex:
+                        print(
+                            f"Warning: failed to upload texture '{file_name}' "
+                            f"(index {tex_idx}): {ex}"
+                        )
 
             # Pre-create render materials
             materials: list[Base] = []
+            material_has_texture: list[bool] = []
             for i, mat_dict in enumerate(gltf_materials):
                 pbr = (
                     mat_dict.get("pbrMetallicRoughness", {})
@@ -264,6 +323,18 @@ class SkpParser:
                     if isinstance(mat_dict, dict) and mat_dict.get("name")
                     else f"Material_{i}"
                 )
+                base_color_tex = pbr.get("baseColorTexture")
+                tex_idx = (
+                    base_color_tex.get("index")
+                    if isinstance(base_color_tex, dict)
+                    else None
+                )
+                material_has_texture.append(isinstance(tex_idx, int))
+                diffuse_texture = (
+                    uploaded_textures.get(tex_idx)
+                    if isinstance(tex_idx, int)
+                    else None
+                )
                 mat_obj = _create_render_material(
                     name=mat_name,
                     r=r,
@@ -273,6 +344,7 @@ class SkpParser:
                     roughness=roughness,
                     metalness=metalness,
                     application_id=f"{self.stable_root_id}:mat:{i}",
+                    diffuse_texture=diffuse_texture,
                 )
                 materials.append(mat_obj)
 
@@ -342,8 +414,17 @@ class SkpParser:
 
                 mat_idx = getattr(prim, "material_index", None)
                 assigned_mat = None
+                has_texture = False
                 if mat_idx is not None and 0 <= mat_idx < len(materials):
                     assigned_mat = materials[mat_idx]
+                    has_texture = material_has_texture[mat_idx]
+
+                texture_coordinates: list[float] | None = None
+                if has_texture:
+                    raw_uvs = getattr(prim, "uvs", None)
+                    expected_uv_len = (len(positions) // 3) * 2
+                    if raw_uvs is not None and len(raw_uvs) == expected_uv_len:
+                        texture_coordinates = [float(uv) for uv in raw_uvs]
 
                 mesh_obj = _create_mesh(
                     vertices=vertices,
@@ -354,6 +435,7 @@ class SkpParser:
                     material=assigned_mat,
                     layer_name=layer_name,
                     vertex_normals=vertex_normals,
+                    texture_coordinates=texture_coordinates,
                 )
                 if path_str:
                     mesh_obj["sketchupPath"] = path_str

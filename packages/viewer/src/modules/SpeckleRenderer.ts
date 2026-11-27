@@ -432,7 +432,9 @@ export default class SpeckleRenderer {
     this._renderer.setSize(container.offsetWidth, container.offsetHeight)
     container.appendChild(this._renderer.domElement)
 
-    this.batcher = new Batcher(this.renderer.capabilities)
+    this.batcher = new Batcher(this.renderer.capabilities, () => {
+      this.needsRender = true
+    })
 
     this._pipeline = new DefaultPipeline(this)
 
