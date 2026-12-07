@@ -9,6 +9,14 @@ import { PreviewStatus } from '@/modules/previews/domain/consts'
 import type { JobPayload } from '@speckle/shared/workers/previews'
 import { fromJobId } from '@speckle/shared/workers/previews'
 
+let previewRequestQueueRef: Queue | undefined = undefined
+
+export const setPreviewRequestQueue = (queue: Queue | undefined): void => {
+  previewRequestQueueRef = queue
+}
+
+export const getPreviewRequestQueue = (): Queue | undefined => previewRequestQueueRef
+
 export const requestObjectPreviewFactory =
   ({
     responseQueue,

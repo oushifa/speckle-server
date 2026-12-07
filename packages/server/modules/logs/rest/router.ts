@@ -3,6 +3,7 @@ import { validateRequest } from 'zod-express'
 import { batchLogEventsBodySchema } from '@/modules/logs/rest/schemas'
 import { normalizeIncomingFrontendEvent } from '@/modules/logs/services/events'
 import { enqueueLogEvents } from '@/modules/logs/services/queue'
+import { getSystemServiceStatus } from '@/modules/logs/services/serviceStatus'
 import { db } from '@/db/knex'
 import {
   listLogEventsFactory,
@@ -153,6 +154,12 @@ export const logsRouterFactory = (): Router => {
     })
 
     return res.status(200).send({ items: events, total: totalCount, page, pageSize })
+  })
+
+  app.get('/api/v1/logs/service-status', requireAuth, async (req, res) => {
+    const forceRefresh = req.query.refresh === 'true'
+    const summary = await getSystemServiceStatus({ forceRefresh })
+    return res.status(200).send(summary)
   })
 
   app.post(

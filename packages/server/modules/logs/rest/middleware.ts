@@ -8,6 +8,7 @@ import { db } from '@/db/knex'
 const EXCLUDED_PATHS = new Set([
   '/api/v1/logs/events',
   '/api/v1/logs/events/batch',
+  '/api/v1/logs/service-status',
   '/api/v1/server/version'
 ])
 

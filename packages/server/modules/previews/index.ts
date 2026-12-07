@@ -19,9 +19,11 @@ import {
   observeMetricsFactory
 } from '@/modules/previews/observability/metrics'
 import {
+  getPreviewRequestQueue,
   requestActiveHandlerFactory,
   requestErrorHandlerFactory,
-  requestFailedHandlerFactory
+  requestFailedHandlerFactory,
+  setPreviewRequestQueue
 } from '@/modules/previews/queues/previews'
 import { scheduleExecutionFactory } from '@/modules/core/services/taskScheduler'
 import {
@@ -39,6 +41,8 @@ import { scheduleRetryFailedPreviews } from '@/modules/previews/tasks/tasks'
 const { FF_RETRY_ERRORED_PREVIEWS_ENABLED } = getFeatureFlags()
 
 let scheduledTasks: cron.ScheduledTask[] = []
+
+export { getPreviewRequestQueue }
 
 const JobQueueName = 'preview-service-jobs'
 const ResponseQueueNamePrefix = 'preview-service-results'
@@ -89,6 +93,7 @@ export const init: SpeckleModule['init'] = async ({
         }),
         requestActiveHandler: requestActiveHandlerFactory({ logger })
       }))
+    setPreviewRequestQueue(previewRequestQueue)
   } catch (e) {
     const err = ensureError(e, 'Unknown error when creating preview queues')
     moduleLogger.error({ err }, 'Could not create preview queues. Disabling previews.')
@@ -135,4 +140,5 @@ export const shutdown: SpeckleModule['shutdown'] = async () => {
   scheduledTasks.forEach((task) => {
     task.stop()
   })
+  setPreviewRequestQueue(undefined)
 }
