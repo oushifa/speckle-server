@@ -93,126 +93,161 @@
           </div>
           <!-- 树形表格滚动容器 -->
           <div class="overflow-x-auto max-h-[500px] border border-outline-3 rounded">
-            <table class="w-full text-xs text-left min-w-[2400px] border-collapse">
-              <thead class="bg-[#0f4c9c] text-white text-center sticky top-0 z-10">
+            <table
+              class="safety-detail-table w-full text-xs text-left min-w-[2400px] border-separate border-spacing-0"
+            >
+              <thead class="bg-[#0f4c9c] text-white text-center sticky top-0 z-20">
                 <!-- 第一层表头 -->
                 <tr class="border-b border-blue-800 text-[11px] bg-[#0f4c9c]">
                   <th
                     rowspan="2"
-                    class="px-2 py-2 border-r border-blue-800 w-12 align-middle text-center"
+                    class="px-2 py-2 border-r border-b border-blue-800 w-[48px] min-w-[48px] max-w-[48px] sticky left-0 z-30 bg-[#0f4c9c] align-middle text-center"
                   >
                     序号
                   </th>
                   <th
                     rowspan="2"
-                    class="px-2 py-2 border-r border-blue-800 w-32 align-middle text-center"
+                    class="px-2 py-2 border-r border-b border-blue-800 w-[128px] min-w-[128px] max-w-[128px] sticky left-[48px] z-30 bg-[#0f4c9c] align-middle text-center"
                   >
                     编码
                   </th>
                   <th
                     rowspan="2"
-                    class="px-2 py-2 border-r border-blue-800 w-72 align-middle text-left pl-3"
+                    class="px-2 py-2 border-r border-b border-blue-800 w-[288px] min-w-[288px] max-w-[288px] sticky left-[176px] z-30 bg-[#0f4c9c] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.15)] align-middle text-left pl-3"
                   >
                     项目名称
                   </th>
                   <th
                     colspan="3"
-                    class="px-2 py-1.5 border-r border-blue-800 align-middle text-center"
+                    class="px-2 py-1.5 border-r border-b border-blue-800 bg-[#0f4c9c] align-middle text-center"
                   >
                     合同金额（元）
                   </th>
                   <th
                     colspan="2"
-                    class="px-2 py-1.5 border-r border-blue-800 align-middle text-center"
+                    class="px-2 py-1.5 border-r border-b border-blue-800 bg-[#0f4c9c] align-middle text-center"
                   >
                     施工单位
                   </th>
                   <th
                     colspan="2"
-                    class="px-2 py-1.5 border-r border-blue-800 align-middle text-center"
+                    class="px-2 py-1.5 border-r border-b border-blue-800 bg-[#0f4c9c] align-middle text-center"
                   >
                     施工监理
                   </th>
                   <th
                     colspan="2"
-                    class="px-2 py-1.5 border-r border-blue-800 align-middle text-center"
+                    class="px-2 py-1.5 border-r border-b border-blue-800 bg-[#0f4c9c] align-middle text-center"
                   >
                     现场指挥部
                   </th>
                   <th
                     colspan="2"
-                    class="px-2 py-1.5 border-r border-blue-800 align-middle text-center"
+                    class="px-2 py-1.5 border-r border-b border-blue-800 bg-[#0f4c9c] align-middle text-center"
                   >
                     工程管理部
                   </th>
                   <th
                     colspan="2"
-                    class="px-2 py-1.5 border-r border-blue-800 align-middle text-center"
+                    class="px-2 py-1.5 border-r border-b border-blue-800 bg-[#0f4c9c] align-middle text-center"
                   >
                     累计完成数
                   </th>
                   <th
                     colspan="2"
-                    class="px-2 py-1.5 border-r border-blue-800 align-middle text-center"
+                    class="px-2 py-1.5 border-r border-b border-blue-800 bg-[#0f4c9c] align-middle text-center"
                   >
                     剩余
                   </th>
-                  <th rowspan="2" class="px-2 py-2 w-36 align-middle text-center">
+                  <th
+                    rowspan="2"
+                    class="px-2 py-2 border-b border-blue-800 bg-[#0f4c9c] w-36 align-middle text-center"
+                  >
                     备注
                   </th>
                 </tr>
                 <!-- 第二层表头 -->
                 <tr class="border-b border-blue-800 text-[10px] bg-[#1a5ba8]">
                   <!-- 合同金额 -->
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     单价
                   </th>
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     数量
                   </th>
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     合价
                   </th>
                   <!-- 施工单位 -->
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     数量
                   </th>
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     金额
                   </th>
                   <!-- 施工监理 -->
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     数量
                   </th>
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     金额
                   </th>
                   <!-- 现场指挥部 -->
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     数量
                   </th>
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     金额
                   </th>
                   <!-- 工程管理部 -->
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     数量
                   </th>
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     金额
                   </th>
                   <!-- 累计完成数 -->
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     数量
                   </th>
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     金额
                   </th>
                   <!-- 剩余 -->
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     数量
                   </th>
-                  <th class="px-2 py-1 border-r border-blue-800 text-right pr-3">
+                  <th
+                    class="px-2 py-1 border-r border-b border-blue-800 bg-[#1a5ba8] text-right pr-3"
+                  >
                     金额
                   </th>
                 </tr>
@@ -221,7 +256,7 @@
                 <tr
                   v-for="row in visibleTreeRows"
                   :key="row.boqItemId"
-                  class="border-b border-outline-3 hover:bg-highlight-1/20 transition-colors text-[11px]"
+                  class="group hover:bg-highlight-1/20 transition-colors text-[11px]"
                   :class="
                     row.isSummaryRow
                       ? 'bg-highlight-1/5 font-semibold text-foreground'
@@ -229,17 +264,26 @@
                   "
                 >
                   <!-- 1. 序号 -->
-                  <td class="px-2 py-2 text-center border-r border-outline-3 font-mono">
+                  <td
+                    class="px-2 py-2 text-center border-r border-b border-outline-3 font-mono w-[48px] min-w-[48px] max-w-[48px] sticky left-0 z-10"
+                    :class="row.isSummaryRow ? 'bg-foundation-2' : 'bg-foundation'"
+                  >
                     {{ getRowIndex(row) }}
                   </td>
 
                   <!-- 2. 编码 -->
-                  <td class="px-2 py-2 truncate font-mono border-r border-outline-3">
+                  <td
+                    class="px-2 py-2 truncate font-mono border-r border-b border-outline-3 w-[128px] min-w-[128px] max-w-[128px] sticky left-[48px] z-10"
+                    :class="row.isSummaryRow ? 'bg-foundation-2' : 'bg-foundation'"
+                  >
                     {{ row.boqCode }}
                   </td>
 
                   <!-- 3. 项目名称 (含折叠缩进) -->
-                  <td class="px-2 py-2 border-r border-outline-3 pl-3">
+                  <td
+                    class="px-2 py-2 border-r border-b border-outline-3 pl-3 w-[288px] min-w-[288px] max-w-[288px] sticky left-[176px] z-10 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.15)]"
+                    :class="row.isSummaryRow ? 'bg-foundation-2' : 'bg-foundation'"
+                  >
                     <div
                       class="flex items-center"
                       :style="{
@@ -298,24 +342,24 @@
 
                   <!-- 合同价：单价/数量/合价 -->
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3"
                   >
                     <span v-if="!row.isSummaryRow">{{ formatMoney(row.price) }}</span>
                     <span v-else>-</span>
                   </td>
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3"
                   >
                     {{ formatQty(row.contractQty) }}
                   </td>
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3 font-semibold"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3 font-semibold"
                   >
                     {{ formatMoney(row.contractAmount) }}
                   </td>
 
                   <!-- 施工单位数量 & 金额 -->
-                  <td class="px-2 py-1 border-r border-outline-3 w-28">
+                  <td class="px-2 py-1 border-r border-b border-outline-3 w-28">
                     <input
                       v-if="!row.isSummaryRow"
                       v-model.number="row.contractorQty"
@@ -333,13 +377,13 @@
                     </span>
                   </td>
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3"
                   >
                     {{ formatMoney(row.contractorAmount) }}
                   </td>
 
                   <!-- 施工监理数量 & 金额 -->
-                  <td class="px-2 py-1 border-r border-outline-3 w-28">
+                  <td class="px-2 py-1 border-r border-b border-outline-3 w-28">
                     <input
                       v-if="!row.isSummaryRow"
                       v-model.number="row.supervisionQty"
@@ -357,13 +401,13 @@
                     </span>
                   </td>
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3"
                   >
                     {{ formatMoney(row.supervisionAmount) }}
                   </td>
 
                   <!-- 现场指挥部数量 & 金额 -->
-                  <td class="px-2 py-1 border-r border-outline-3 w-28">
+                  <td class="px-2 py-1 border-r border-b border-outline-3 w-28">
                     <input
                       v-if="!row.isSummaryRow"
                       v-model.number="row.headquartersQty"
@@ -381,13 +425,13 @@
                     </span>
                   </td>
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3"
                   >
                     {{ formatMoney(row.headquartersAmount) }}
                   </td>
 
                   <!-- 工管部数量 & 金额 -->
-                  <td class="px-2 py-1 border-r border-outline-3 w-28">
+                  <td class="px-2 py-1 border-r border-b border-outline-3 w-28">
                     <input
                       v-if="!row.isSummaryRow"
                       v-model.number="row.engineeringQty"
@@ -405,37 +449,37 @@
                     </span>
                   </td>
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3"
                   >
                     {{ formatMoney(row.engineeringAmount) }}
                   </td>
 
                   <!-- 累计完成数数量与金额 -->
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3"
                   >
                     {{ formatQty(row.cumulativeQty) }}
                   </td>
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3"
                   >
                     {{ formatMoney(row.cumulativeAmount) }}
                   </td>
 
                   <!-- 剩余数量与金额 -->
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3"
                   >
                     {{ formatQty(row.remainingQty) }}
                   </td>
                   <td
-                    class="px-2 py-2 text-right border-r border-outline-3 font-mono pr-3"
+                    class="px-2 py-2 text-right border-r border-b border-outline-3 font-mono pr-3"
                   >
                     {{ formatMoney(row.remainingAmount) }}
                   </td>
 
                   <!-- 备注：流程结束前，当前节点审批人均可填写 -->
-                  <td class="px-2 py-1 border-r border-outline-3 w-40">
+                  <td class="px-2 py-1 border-r border-b border-outline-3 w-40">
                     <input
                       v-if="!row.isSummaryRow"
                       v-model="row.remark"
@@ -452,94 +496,104 @@
 
                 <!-- 总价合计行 -->
                 <tr
-                  class="bg-[#0f4c9c] font-bold text-white border-t border-blue-900 sticky bottom-0 z-10 text-[11px]"
+                  class="bg-[#0f4c9c] font-bold text-white border-t border-blue-900 sticky bottom-0 z-20 text-[11px]"
                 >
-                  <td class="px-2 py-2.5 text-center border-r border-blue-800" />
                   <td
-                    class="px-2 py-2.5 text-left pl-3 border-r border-blue-800 font-bold"
+                    class="px-2 py-2.5 text-center border-r border-r-blue-800 border-t border-t-blue-900 w-[48px] min-w-[48px] max-w-[48px] sticky left-0 z-30 bg-[#0f4c9c]"
+                  />
+                  <td
+                    class="px-2 py-2.5 text-left pl-3 border-r border-r-blue-800 border-t border-t-blue-900 font-bold w-[128px] min-w-[128px] max-w-[128px] sticky left-[48px] z-30 bg-[#0f4c9c]"
                   >
                     总价
                   </td>
-                  <td class="px-2 py-2.5 text-center border-r border-blue-800" />
-                  <td class="px-2 py-2.5 text-center border-r border-blue-800">-</td>
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-center border-r border-r-blue-800 border-t border-t-blue-900 w-[288px] min-w-[288px] max-w-[288px] sticky left-[176px] z-30 bg-[#0f4c9c] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.15)]"
+                  />
+                  <td
+                    class="px-2 py-2.5 text-center border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c]"
+                  >
+                    -
+                  </td>
+                  <td
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatQty(totalSums.contractQty) }}
                   </td>
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatMoney(totalSums.contractAmount) }}
                   </td>
                   <!-- 施工单位填报数量 & 金额 -->
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatQty(totalSums.contractorQty) }}
                   </td>
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatMoney(totalSums.contractorAmount) }}
                   </td>
                   <!-- 施工监理数量 & 金额 -->
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatQty(totalSums.supervisionQty) }}
                   </td>
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatMoney(totalSums.supervisionAmount) }}
                   </td>
                   <!-- 现场指挥部数量 & 金额 -->
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatQty(totalSums.headquartersQty) }}
                   </td>
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatMoney(totalSums.headquartersAmount) }}
                   </td>
                   <!-- 工管部数量 & 金额 -->
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatQty(totalSums.engineeringQty) }}
                   </td>
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatMoney(totalSums.engineeringAmount) }}
                   </td>
                   <!-- 累计完成数数量与金额 -->
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatQty(totalSums.cumulativeQty) }}
                   </td>
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3 text-white"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3 text-white"
                   >
                     {{ formatMoney(totalSums.cumulativeAmount) }}
                   </td>
                   <!-- 剩余数量与金额 -->
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3"
                   >
                     {{ formatQty(totalSums.remainingQty) }}
                   </td>
                   <td
-                    class="px-2 py-2.5 text-right border-r border-blue-800 font-mono pr-3 text-white"
+                    class="px-2 py-2.5 text-right border-r border-r-blue-800 border-t border-t-blue-900 bg-[#0f4c9c] font-mono pr-3 text-white"
                   >
                     {{ formatMoney(totalSums.remainingAmount) }}
                   </td>
                   <!-- 备注 -->
-                  <td class="px-2 py-2.5 text-center" />
+                  <td
+                    class="px-2 py-2.5 text-center border-t border-blue-900 bg-[#0f4c9c]"
+                  />
                 </tr>
               </tbody>
             </table>

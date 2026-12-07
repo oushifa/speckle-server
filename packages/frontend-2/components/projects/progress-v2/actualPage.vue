@@ -1318,9 +1318,7 @@ const openEditActualDialog = (rec: ProgressV2ActualRecord) => {
     : ''
   actualForm.actualEndDate = rec.actualEndDate ? rec.actualEndDate.slice(0, 10) : ''
   actualForm.reporter = rec.reporter || ''
-  actualForm.reportDate = rec.reportDate
-    ? rec.reportDate.slice(0, 10)
-    : new Date().toISOString().slice(0, 10)
+  actualForm.reportDate = rec.reportDate ? rec.reportDate.slice(0, 10) : ''
   actualForm.remark = rec.remark || ''
   actualFormSelections.value = getRecordSelections(rec)
   actualDialogOpen.value = true

@@ -28,27 +28,29 @@
 
       <!-- 25列三层表头树形清单表格 -->
       <div class="flex-grow min-h-0 overflow-auto rounded border border-outline-3">
-        <table class="w-full text-xs text-left min-w-[2200px] border-collapse">
+        <table
+          class="monthly-detail-table w-full text-xs text-left min-w-[2200px] border-separate border-spacing-0"
+        >
           <thead
-            class="bg-foundation-2 sticky top-0 font-semibold text-foreground-2 border-b border-outline-3 text-center z-10"
+            class="bg-foundation-2 sticky top-0 font-semibold text-foreground-2 border-b border-outline-3 text-center z-20"
           >
             <!-- 行 1 -->
             <tr class="border-b border-outline-3 text-[11px] bg-foundation-2">
               <th
                 rowspan="3"
-                class="px-2 py-2 border-r border-outline-3 w-28 align-middle"
+                class="px-2 py-2 border-r border-outline-3 w-[112px] min-w-[112px] max-w-[112px] sticky left-0 z-30 bg-foundation-2 align-middle"
               >
                 清单编号
               </th>
               <th
                 rowspan="3"
-                class="px-2 py-2 border-r border-outline-3 w-64 align-middle text-left pl-3"
+                class="px-2 py-2 border-r border-outline-3 w-[256px] min-w-[256px] max-w-[256px] sticky left-[112px] z-30 bg-foundation-2 align-middle text-left pl-3"
               >
                 项目名称
               </th>
               <th
                 rowspan="3"
-                class="px-2 py-2 border-r border-outline-3 w-12 align-middle"
+                class="px-2 py-2 border-r border-outline-3 w-[56px] min-w-[56px] max-w-[56px] sticky left-[368px] z-30 bg-foundation-2 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.12)] align-middle"
               >
                 单位
               </th>
@@ -212,7 +214,7 @@
           <tbody>
             <template v-for="row in visibleTreeRows" :key="row.boqItemId">
               <tr
-                class="border-b border-outline-3 hover:bg-highlight-1/20 transition-colors text-[11px]"
+                class="group border-b border-outline-3 hover:bg-highlight-1/20 transition-colors text-[11px]"
                 :class="
                   isOverCompleted(row)
                     ? row.isSummaryRow
@@ -226,12 +228,18 @@
                 "
               >
                 <!-- 1. 清单编号 -->
-                <td class="px-2 py-2 truncate font-mono border-r border-outline-3">
+                <td
+                  class="px-2 py-2 truncate font-mono border-r border-outline-3 w-[112px] min-w-[112px] max-w-[112px] sticky left-0 z-10 group-hover:bg-foundation-2 transition-colors"
+                  :class="getStickyCellBgClass(row)"
+                >
                   {{ row.boqCode }}
                 </td>
 
                 <!-- 2. 项目名称 (含折叠/展开和缩进) -->
-                <td class="px-2 py-2 border-r border-outline-3">
+                <td
+                  class="px-2 py-2 border-r border-outline-3 w-[256px] min-w-[256px] max-w-[256px] sticky left-[112px] z-10 group-hover:bg-foundation-2 transition-colors"
+                  :class="getStickyCellBgClass(row)"
+                >
                   <div
                     class="flex items-center"
                     :style="{ paddingLeft: `${Math.max(0, row.boqDepth - 1) * 12}px` }"
@@ -331,7 +339,10 @@
                 </td>
 
                 <!-- 3. 单位 -->
-                <td class="px-2 py-2 text-center border-r border-outline-3">
+                <td
+                  class="px-2 py-2 text-center border-r border-outline-3 w-[56px] min-w-[56px] max-w-[56px] sticky left-[368px] z-10 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.12)] group-hover:bg-foundation-2 transition-colors"
+                  :class="getStickyCellBgClass(row)"
+                >
                   {{ row.uom || '-' }}
                 </td>
 
@@ -549,7 +560,7 @@
               >
                 <td colspan="23" class="px-8 py-3 bg-foundation-2">
                   <div
-                    class="rounded-md border border-outline-3 bg-foundation overflow-hidden max-w-4xl shadow-sm text-left"
+                    class="sticky left-8 rounded-md border border-outline-3 bg-foundation overflow-hidden max-w-4xl shadow-sm text-left"
                   >
                     <div
                       class="px-3 py-2 bg-foundation-2 font-medium text-foreground-2 border-b border-outline-3 flex items-center justify-between"
@@ -962,6 +973,19 @@ const isOverCompleted = (row: any) => {
   return !isNaN(rate) && rate > 100
 }
 
+const getStickyCellBgClass = (row: any) => {
+  if (isOverCompleted(row)) {
+    return 'bg-[#fef2f2] dark:bg-[#3a1620]'
+  }
+  if (row.isSummaryRow) {
+    return 'bg-foundation-2'
+  }
+  if (row.sourceAcceptanceIds && row.sourceAcceptanceIds.length > 0) {
+    return 'bg-[#eff6ff] dark:bg-[#172536]'
+  }
+  return 'bg-foundation'
+}
+
 let recalcRaf: number | null = null
 const scheduleRecalculate = () => {
   if (recalcRaf) return
@@ -1365,6 +1389,11 @@ const formatQty = (value: any) => {
 </script>
 
 <style scoped>
+.monthly-detail-table > thead > tr > th,
+.monthly-detail-table > tbody > tr > td {
+  @apply border-b border-outline-3;
+}
+
 /* 微调日期输入框 */
 :deep(input[type='date']) {
   font-size: 11px;

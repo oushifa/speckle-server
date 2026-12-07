@@ -220,6 +220,14 @@ const updateMilestoneBodySchema = z.object({
   tags: z.array(z.string()).optional()
 })
 
+export const parseNullableDateUpdate = (
+  value: string | null | undefined
+): Date | null | undefined => {
+  if (value === undefined) return undefined
+  if (value === null || value.trim() === '') return null
+  return new Date(value)
+}
+
 export const progressV2RouterFactory = (): Router => {
   const router = Router()
   const cors = corsMiddlewareFactory({
@@ -676,8 +684,8 @@ export const progressV2RouterFactory = (): Router => {
           id: monthlyPlanId,
           projectId,
           title: req.body.title,
-          startDate: req.body.startDate ? new Date(req.body.startDate) : undefined,
-          endDate: req.body.endDate ? new Date(req.body.endDate) : undefined,
+          startDate: parseNullableDateUpdate(req.body.startDate),
+          endDate: parseNullableDateUpdate(req.body.endDate),
           preparedBy: req.body.preparedBy,
           remark: req.body.remark,
           tasks: req.body.tasks,
@@ -915,18 +923,10 @@ export const progressV2RouterFactory = (): Router => {
           taskName: req.body.taskName,
           sectionName: req.body.sectionName,
           reportDate: req.body.reportDate,
-          planStartDate: req.body.planStartDate
-            ? new Date(req.body.planStartDate)
-            : undefined,
-          planEndDate: req.body.planEndDate
-            ? new Date(req.body.planEndDate)
-            : undefined,
-          actualStartDate: req.body.actualStartDate
-            ? new Date(req.body.actualStartDate)
-            : undefined,
-          actualEndDate: req.body.actualEndDate
-            ? new Date(req.body.actualEndDate)
-            : undefined,
+          planStartDate: parseNullableDateUpdate(req.body.planStartDate),
+          planEndDate: parseNullableDateUpdate(req.body.planEndDate),
+          actualStartDate: parseNullableDateUpdate(req.body.actualStartDate),
+          actualEndDate: parseNullableDateUpdate(req.body.actualEndDate),
           progressPercent: req.body.progressPercent,
           componentCode: req.body.componentCode,
           weather: req.body.weather,
@@ -1173,14 +1173,10 @@ export const progressV2RouterFactory = (): Router => {
           id: milestoneId,
           projectId,
           taskName: req.body.taskName,
-          plannedStart: req.body.plannedStart
-            ? new Date(req.body.plannedStart)
-            : undefined,
-          plannedEnd: req.body.plannedEnd ? new Date(req.body.plannedEnd) : undefined,
-          actualStart: req.body.actualStart
-            ? new Date(req.body.actualStart)
-            : undefined,
-          actualEnd: req.body.actualEnd ? new Date(req.body.actualEnd) : undefined,
+          plannedStart: parseNullableDateUpdate(req.body.plannedStart),
+          plannedEnd: parseNullableDateUpdate(req.body.plannedEnd),
+          actualStart: parseNullableDateUpdate(req.body.actualStart),
+          actualEnd: parseNullableDateUpdate(req.body.actualEnd),
           status: req.body.status,
           milestoneType: req.body.milestoneType,
           responsible: req.body.responsible,
