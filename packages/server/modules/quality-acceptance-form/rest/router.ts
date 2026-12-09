@@ -3590,6 +3590,8 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         }
       }
 
+      const round2 = (num: number) => Math.round(num * 100) / 100
+
       const calculateAmounts = (boqItemId: string) => {
         const node = itemMap.get(boqItemId)
         if (!node) return
@@ -3602,26 +3604,41 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           // 合同价使用清单原始合同价或合同工程量*合同单价
           const boqAmt = boqContractAmountMap.get(node.record.boqItemId)
           if (boqAmt !== undefined && boqAmt !== null) {
-            node.contractAmount = boqAmt
+            node.contractAmount = round2(boqAmt)
           } else {
-            node.contractAmount = Number(node.record.pendingTotalQty || 0) * price
+            node.contractAmount = preciseMul(node.record.pendingTotalQty || 0, price)
           }
 
-          node.contractorAmount = Number(node.record.contractorQty || 0) * reviewPrice
-          node.supervisionAmount = Number(node.record.supervisionQty || 0) * reviewPrice
-          node.headquartersAmount =
-            Number(node.record.headquartersQty || 0) * reviewPrice
-          node.investmentAmount = Number(node.record.investmentQty || 0) * reviewPrice
-          node.contractorPayAmt = Number(node.record.contractorPayAmt || 0)
-          node.investmentPayAmt = Number(node.record.investmentPayAmt || 0)
-          node.contractPayAmt = Number(node.record.contractPayAmt || 0)
-          node.leaderPayAmt = Number(node.record.leaderPayAmt || 0)
+          node.contractorAmount = preciseMul(
+            node.record.contractorQty || 0,
+            reviewPrice
+          )
+          node.supervisionAmount = preciseMul(
+            node.record.supervisionQty || 0,
+            reviewPrice
+          )
+          node.headquartersAmount = preciseMul(
+            node.record.headquartersQty || 0,
+            reviewPrice
+          )
+          node.investmentAmount = preciseMul(
+            node.record.investmentQty || 0,
+            reviewPrice
+          )
+          node.contractorPayAmt = round2(Number(node.record.contractorPayAmt || 0))
+          node.investmentPayAmt = round2(Number(node.record.investmentPayAmt || 0))
+          node.contractPayAmt = round2(Number(node.record.contractPayAmt || 0))
+          node.leaderPayAmt = round2(Number(node.record.leaderPayAmt || 0))
 
-          node.historyCumulative =
-            Number(node.record.lastCumulativeQty || 0) * reviewPrice
-          node.historyYearly =
-            Number(node.record.yearlyCumulativeQty || 0) * reviewPrice
-          node.historyPay = Number(node.record.lastCumulativePay || 0)
+          node.historyCumulative = preciseMul(
+            node.record.lastCumulativeQty || 0,
+            reviewPrice
+          )
+          node.historyYearly = preciseMul(
+            node.record.yearlyCumulativeQty || 0,
+            reviewPrice
+          )
+          node.historyPay = round2(Number(node.record.lastCumulativePay || 0))
           return
         }
 
@@ -3629,18 +3646,39 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           calculateAmounts(childId)
           const child = itemMap.get(childId)
           if (child) {
-            node.contractAmount += child.contractAmount
-            node.contractorAmount += child.contractorAmount
-            node.supervisionAmount += child.supervisionAmount
-            node.headquartersAmount += child.headquartersAmount
-            node.investmentAmount += child.investmentAmount
-            node.contractorPayAmt += child.contractorPayAmt
-            node.investmentPayAmt += child.investmentPayAmt
-            node.contractPayAmt += child.contractPayAmt
-            node.leaderPayAmt += child.leaderPayAmt
-            node.historyCumulative += child.historyCumulative
-            node.historyYearly += child.historyYearly
-            node.historyPay += child.historyPay
+            node.contractAmount = preciseAdd(node.contractAmount, child.contractAmount)
+            node.contractorAmount = preciseAdd(
+              node.contractorAmount,
+              child.contractorAmount
+            )
+            node.supervisionAmount = preciseAdd(
+              node.supervisionAmount,
+              child.supervisionAmount
+            )
+            node.headquartersAmount = preciseAdd(
+              node.headquartersAmount,
+              child.headquartersAmount
+            )
+            node.investmentAmount = preciseAdd(
+              node.investmentAmount,
+              child.investmentAmount
+            )
+            node.contractorPayAmt = preciseAdd(
+              node.contractorPayAmt,
+              child.contractorPayAmt
+            )
+            node.investmentPayAmt = preciseAdd(
+              node.investmentPayAmt,
+              child.investmentPayAmt
+            )
+            node.contractPayAmt = preciseAdd(node.contractPayAmt, child.contractPayAmt)
+            node.leaderPayAmt = preciseAdd(node.leaderPayAmt, child.leaderPayAmt)
+            node.historyCumulative = preciseAdd(
+              node.historyCumulative,
+              child.historyCumulative
+            )
+            node.historyYearly = preciseAdd(node.historyYearly, child.historyYearly)
+            node.historyPay = preciseAdd(node.historyPay, child.historyPay)
             if (child.sourceAcceptanceIds) {
               for (const id of child.sourceAcceptanceIds) {
                 node.sourceAcceptanceIds.add(id)
@@ -3672,12 +3710,13 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         return !item.boqParentId
       })
 
-      const round2 = (num: number) => Math.round(num * 100) / 100
-
       const result = aggregatedDisplayItems.map((item) => {
         const sums = itemMap.get(item.boqItemId)!
-        const cumulativeAmount = sums.historyCumulative + sums.investmentAmount
-        const yearlyAmount = sums.historyYearly + sums.investmentAmount
+        const cumulativeAmount = preciseAdd(
+          sums.historyCumulative,
+          sums.investmentAmount
+        )
+        const yearlyAmount = preciseAdd(sums.historyYearly, sums.investmentAmount)
         const cumulativeRate =
           sums.contractAmount > 0
             ? Math.round((cumulativeAmount / sums.contractAmount) * 10000) / 100

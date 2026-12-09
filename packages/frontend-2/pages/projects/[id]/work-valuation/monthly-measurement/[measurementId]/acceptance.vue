@@ -1354,6 +1354,7 @@
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { PaperClipIcon } from '@heroicons/vue/24/outline'
 import dayjs from 'dayjs'
+import { preciseAdd, preciseMul } from '~~/lib/common/helpers/preciseMath'
 import { useQuery } from '@vue/apollo-composable'
 import { gql } from '@apollo/client/core'
 import { FormButton, LayoutDialog, FormSelectBase } from '@speckle/ui-components'
@@ -1463,13 +1464,19 @@ const sumAggregatedRows = (rows: any[]) => {
   let cumulativeAmount = 0
 
   for (const row of rows) {
-    contractAmount += Number(row.contractAmount || 0)
-    contractorAmount += Number(row.contractorAmount || 0)
-    supervisionAmount += Number(row.supervisionAmount || 0)
-    headquartersAmount += Number(row.headquartersAmount || 0)
-    investmentAmount += Number(row.investmentAmount || 0)
-    yearlyAmount += Number(row.yearlyAmount || 0)
-    cumulativeAmount += Number(row.cumulativeAmount || 0)
+    contractAmount = preciseAdd(contractAmount, Number(row.contractAmount || 0))
+    contractorAmount = preciseAdd(contractorAmount, Number(row.contractorAmount || 0))
+    supervisionAmount = preciseAdd(
+      supervisionAmount,
+      Number(row.supervisionAmount || 0)
+    )
+    headquartersAmount = preciseAdd(
+      headquartersAmount,
+      Number(row.headquartersAmount || 0)
+    )
+    investmentAmount = preciseAdd(investmentAmount, Number(row.investmentAmount || 0))
+    yearlyAmount = preciseAdd(yearlyAmount, Number(row.yearlyAmount || 0))
+    cumulativeAmount = preciseAdd(cumulativeAmount, Number(row.cumulativeAmount || 0))
   }
 
   return {
@@ -1807,9 +1814,9 @@ const loadAggregatedItems = async () => {
     let cumulative = 0
     let contract = 0
     for (const row of items) {
-      current += row.investmentAmount || 0
-      cumulative += row.cumulativeAmount || 0
-      contract += row.contractAmount || 0
+      current = preciseAdd(current, row.investmentAmount || 0)
+      cumulative = preciseAdd(cumulative, row.cumulativeAmount || 0)
+      contract = preciseAdd(contract, row.contractAmount || 0)
     }
     acceptanceSummary.value = { current, cumulative, contract }
   } catch {
@@ -2554,14 +2561,26 @@ const executePrintDetail = async () => {
           row.boqAmount !== '' &&
           !isNaN(Number(row.boqAmount))
         row.contractAmount = hasBoqAmount
-          ? toSafeNumber(row.boqAmount)
-          : toSafeNumber(row.pendingTotalQty) * price
-        row.contractorAmount = toSafeNumber(row.contractorQty) * reviewPrice
-        row.supervisionAmount = toSafeNumber(row.supervisionQty) * reviewPrice
-        row.headquartersAmount = toSafeNumber(row.headquartersQty) * reviewPrice
-        row.investmentAmount = toSafeNumber(row.investmentQty) * reviewPrice
-        row.yearlyAmount = getYearlyCompletedQty(row) * reviewPrice
-        row.cumulativeAmount = getCumulativeCompletedQty(row) * reviewPrice
+          ? preciseAdd(toSafeNumber(row.boqAmount), 0)
+          : preciseMul(toSafeNumber(row.pendingTotalQty), price)
+        row.contractorAmount = preciseMul(toSafeNumber(row.contractorQty), reviewPrice)
+        row.supervisionAmount = preciseMul(
+          toSafeNumber(row.supervisionQty),
+          reviewPrice
+        )
+        row.headquartersAmount = preciseMul(
+          toSafeNumber(row.headquartersQty),
+          reviewPrice
+        )
+        row.investmentAmount = preciseMul(toSafeNumber(row.investmentQty), reviewPrice)
+        row.yearlyAmount = preciseAdd(
+          preciseMul(toSafeNumber(row.yearlyCumulativeQty), reviewPrice),
+          row.investmentAmount
+        )
+        row.cumulativeAmount = preciseAdd(
+          preciseMul(toSafeNumber(row.lastCumulativeQty), reviewPrice),
+          row.investmentAmount
+        )
       }
       byId.set(row.boqItemId, row)
       const d = Number(row.boqDepth || 0)
@@ -2608,20 +2627,34 @@ const executePrintDetail = async () => {
         }
 
         // 累加金额
-        parent.contractAmount =
-          toSafeNumber(parent.contractAmount) + toSafeNumber(row.contractAmount)
-        parent.contractorAmount =
-          toSafeNumber(parent.contractorAmount) + toSafeNumber(row.contractorAmount)
-        parent.supervisionAmount =
-          toSafeNumber(parent.supervisionAmount) + toSafeNumber(row.supervisionAmount)
-        parent.headquartersAmount =
-          toSafeNumber(parent.headquartersAmount) + toSafeNumber(row.headquartersAmount)
-        parent.investmentAmount =
-          toSafeNumber(parent.investmentAmount) + toSafeNumber(row.investmentAmount)
-        parent.yearlyAmount =
-          toSafeNumber(parent.yearlyAmount) + toSafeNumber(row.yearlyAmount)
-        parent.cumulativeAmount =
-          toSafeNumber(parent.cumulativeAmount) + toSafeNumber(row.cumulativeAmount)
+        parent.contractAmount = preciseAdd(
+          toSafeNumber(parent.contractAmount),
+          toSafeNumber(row.contractAmount)
+        )
+        parent.contractorAmount = preciseAdd(
+          toSafeNumber(parent.contractorAmount),
+          toSafeNumber(row.contractorAmount)
+        )
+        parent.supervisionAmount = preciseAdd(
+          toSafeNumber(parent.supervisionAmount),
+          toSafeNumber(row.supervisionAmount)
+        )
+        parent.headquartersAmount = preciseAdd(
+          toSafeNumber(parent.headquartersAmount),
+          toSafeNumber(row.headquartersAmount)
+        )
+        parent.investmentAmount = preciseAdd(
+          toSafeNumber(parent.investmentAmount),
+          toSafeNumber(row.investmentAmount)
+        )
+        parent.yearlyAmount = preciseAdd(
+          toSafeNumber(parent.yearlyAmount),
+          toSafeNumber(row.yearlyAmount)
+        )
+        parent.cumulativeAmount = preciseAdd(
+          toSafeNumber(parent.cumulativeAmount),
+          toSafeNumber(row.cumulativeAmount)
+        )
       })
     })
 
@@ -2680,13 +2713,34 @@ const executePrintDetail = async () => {
         sumRoot.lastCumulativeQty += toSafeNumber(rootRow.lastCumulativeQty)
         sumRoot.yearlyCumulativeQty += toSafeNumber(rootRow.yearlyCumulativeQty)
 
-        sumRoot.contractAmount += toSafeNumber(rootRow.contractAmount)
-        sumRoot.contractorAmount += toSafeNumber(rootRow.contractorAmount)
-        sumRoot.supervisionAmount += toSafeNumber(rootRow.supervisionAmount)
-        sumRoot.headquartersAmount += toSafeNumber(rootRow.headquartersAmount)
-        sumRoot.investmentAmount += toSafeNumber(rootRow.investmentAmount)
-        sumRoot.yearlyAmount += toSafeNumber(rootRow.yearlyAmount)
-        sumRoot.cumulativeAmount += toSafeNumber(rootRow.cumulativeAmount)
+        sumRoot.contractAmount = preciseAdd(
+          sumRoot.contractAmount,
+          toSafeNumber(rootRow.contractAmount)
+        )
+        sumRoot.contractorAmount = preciseAdd(
+          sumRoot.contractorAmount,
+          toSafeNumber(rootRow.contractorAmount)
+        )
+        sumRoot.supervisionAmount = preciseAdd(
+          sumRoot.supervisionAmount,
+          toSafeNumber(rootRow.supervisionAmount)
+        )
+        sumRoot.headquartersAmount = preciseAdd(
+          sumRoot.headquartersAmount,
+          toSafeNumber(rootRow.headquartersAmount)
+        )
+        sumRoot.investmentAmount = preciseAdd(
+          sumRoot.investmentAmount,
+          toSafeNumber(rootRow.investmentAmount)
+        )
+        sumRoot.yearlyAmount = preciseAdd(
+          sumRoot.yearlyAmount,
+          toSafeNumber(rootRow.yearlyAmount)
+        )
+        sumRoot.cumulativeAmount = preciseAdd(
+          sumRoot.cumulativeAmount,
+          toSafeNumber(rootRow.cumulativeAmount)
+        )
       }
     })
 

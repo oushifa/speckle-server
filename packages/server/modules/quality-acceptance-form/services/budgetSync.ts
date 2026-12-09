@@ -3,7 +3,7 @@ import type { Knex } from 'knex'
 import axios from 'axios'
 import dayjs from 'dayjs'
 import { BadRequestError } from '@/modules/shared/errors'
-import { preciseAdd, wanToYuan } from '@/modules/shared/helpers/preciseMath'
+import { preciseAdd, preciseMul, wanToYuan } from '@/modules/shared/helpers/preciseMath'
 
 // ==========================================
 // 辅助方法：读取环境变量配置并获取 API Base URL 与 Token
@@ -214,6 +214,8 @@ const buildIntermediatePaymentSyncPreview = async (params: {
     }
   }
 
+  const round2 = (num: number) => Math.round(num * 100) / 100
+
   const calculateAmounts = (boqItemId: string) => {
     const node = itemMap.get(boqItemId)
     if (!node) return
@@ -223,23 +225,29 @@ const buildIntermediatePaymentSyncPreview = async (params: {
       const reviewPrice = boqReviewPriceMap.get(node.record.boqItemId) ?? 0
       const boqAmt = boqAmountMap.get(node.record.boqItemId)
       if (boqAmt !== undefined && boqAmt !== null) {
-        node.contractAmount = boqAmt
+        node.contractAmount = round2(boqAmt)
       } else {
-        node.contractAmount = Number(node.record.pendingTotalQty || 0) * price
+        node.contractAmount = preciseMul(node.record.pendingTotalQty || 0, price)
       }
 
-      node.contractorAmount = Number(node.record.contractorQty || 0) * reviewPrice
-      node.supervisionAmount = Number(node.record.supervisionQty || 0) * reviewPrice
-      node.headquartersAmount = Number(node.record.headquartersQty || 0) * reviewPrice
-      node.investmentAmount = Number(node.record.investmentQty || 0) * reviewPrice
-      node.contractorPayAmt = Number(node.record.contractorPayAmt || 0)
-      node.investmentPayAmt = Number(node.record.investmentPayAmt || 0)
-      node.contractPayAmt = Number(node.record.contractPayAmt || 0)
-      node.leaderPayAmt = Number(node.record.leaderPayAmt || 0)
+      node.contractorAmount = preciseMul(node.record.contractorQty || 0, reviewPrice)
+      node.supervisionAmount = preciseMul(node.record.supervisionQty || 0, reviewPrice)
+      node.headquartersAmount = preciseMul(
+        node.record.headquartersQty || 0,
+        reviewPrice
+      )
+      node.investmentAmount = preciseMul(node.record.investmentQty || 0, reviewPrice)
+      node.contractorPayAmt = round2(Number(node.record.contractorPayAmt || 0))
+      node.investmentPayAmt = round2(Number(node.record.investmentPayAmt || 0))
+      node.contractPayAmt = round2(Number(node.record.contractPayAmt || 0))
+      node.leaderPayAmt = round2(Number(node.record.leaderPayAmt || 0))
 
-      node.historyCumulative = Number(node.record.lastCumulativeQty || 0) * reviewPrice
-      node.historyYearly = Number(node.record.yearlyCumulativeQty || 0) * reviewPrice
-      node.historyPay = Number(node.record.lastCumulativePay || 0)
+      node.historyCumulative = preciseMul(
+        node.record.lastCumulativeQty || 0,
+        reviewPrice
+      )
+      node.historyYearly = preciseMul(node.record.yearlyCumulativeQty || 0, reviewPrice)
+      node.historyPay = round2(Number(node.record.lastCumulativePay || 0))
       return
     }
 
@@ -247,18 +255,39 @@ const buildIntermediatePaymentSyncPreview = async (params: {
       calculateAmounts(childId)
       const child = itemMap.get(childId)
       if (child) {
-        node.contractAmount += child.contractAmount
-        node.contractorAmount += child.contractorAmount
-        node.supervisionAmount += child.supervisionAmount
-        node.headquartersAmount += child.headquartersAmount
-        node.investmentAmount += child.investmentAmount
-        node.contractorPayAmt += child.contractorPayAmt
-        node.investmentPayAmt += child.investmentPayAmt
-        node.contractPayAmt += child.contractPayAmt
-        node.leaderPayAmt += child.leaderPayAmt
-        node.historyCumulative += child.historyCumulative
-        node.historyYearly += child.historyYearly
-        node.historyPay += child.historyPay
+        node.contractAmount = preciseAdd(node.contractAmount, child.contractAmount)
+        node.contractorAmount = preciseAdd(
+          node.contractorAmount,
+          child.contractorAmount
+        )
+        node.supervisionAmount = preciseAdd(
+          node.supervisionAmount,
+          child.supervisionAmount
+        )
+        node.headquartersAmount = preciseAdd(
+          node.headquartersAmount,
+          child.headquartersAmount
+        )
+        node.investmentAmount = preciseAdd(
+          node.investmentAmount,
+          child.investmentAmount
+        )
+        node.contractorPayAmt = preciseAdd(
+          node.contractorPayAmt,
+          child.contractorPayAmt
+        )
+        node.investmentPayAmt = preciseAdd(
+          node.investmentPayAmt,
+          child.investmentPayAmt
+        )
+        node.contractPayAmt = preciseAdd(node.contractPayAmt, child.contractPayAmt)
+        node.leaderPayAmt = preciseAdd(node.leaderPayAmt, child.leaderPayAmt)
+        node.historyCumulative = preciseAdd(
+          node.historyCumulative,
+          child.historyCumulative
+        )
+        node.historyYearly = preciseAdd(node.historyYearly, child.historyYearly)
+        node.historyPay = preciseAdd(node.historyPay, child.historyPay)
       }
     }
   }
@@ -279,11 +308,9 @@ const buildIntermediatePaymentSyncPreview = async (params: {
     return !item.boqParentId
   })
 
-  const round2 = (num: number) => Math.round(num * 100) / 100
-
   const aggregatedList = aggregatedDisplayItems.map((item) => {
     const sums = itemMap.get(item.boqItemId)!
-    const cumulativeAmount = sums.historyCumulative + sums.investmentAmount
+    const cumulativeAmount = preciseAdd(sums.historyCumulative, sums.investmentAmount)
     return {
       boqItemId: item.boqItemId,
       boqCode: item.boqCode,
@@ -308,13 +335,13 @@ const buildIntermediatePaymentSyncPreview = async (params: {
     const thisMoney = row.investmentAmount
     const accuMoney = row.cumulativeAmount
     const thisPayment = thisMoney
-    const accuPayment = row.lastCumulativePay + thisPayment
+    const accuPayment = preciseAdd(row.lastCumulativePay, thisPayment)
 
-    totalContract += contTotalPrice
-    totalThisMoney += thisMoney
-    totalAccuMoney += accuMoney
-    totalThisPayment += thisPayment
-    totalAccuPayment += accuPayment
+    totalContract = preciseAdd(totalContract, contTotalPrice)
+    totalThisMoney = preciseAdd(totalThisMoney, thisMoney)
+    totalAccuMoney = preciseAdd(totalAccuMoney, accuMoney)
+    totalThisPayment = preciseAdd(totalThisPayment, thisPayment)
+    totalAccuPayment = preciseAdd(totalAccuPayment, accuPayment)
 
     paymentDetailRows.push({
       accuMoney: accuMoney.toFixed(2),

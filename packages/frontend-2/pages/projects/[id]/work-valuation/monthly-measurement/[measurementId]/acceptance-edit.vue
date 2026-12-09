@@ -671,7 +671,7 @@
 /* eslint-disable */
 import { computed, ref, shallowRef, watch } from 'vue'
 import dayjs from 'dayjs'
-import { preciseAdd } from '~~/lib/common/helpers/preciseMath'
+import { preciseAdd, preciseMul } from '~~/lib/common/helpers/preciseMath'
 import { ChevronLeftIcon } from '@heroicons/vue/24/outline'
 import { FormButton } from '@speckle/ui-components'
 import { ToastNotificationType, useGlobalToast } from '~~/lib/common/composables/toast'
@@ -1098,13 +1098,21 @@ const recalculateTreeRows = () => {
         row.boqAmount !== null &&
         row.boqAmount !== '' &&
         !isNaN(Number(row.boqAmount))
-      row.contractAmount = hasBoqAmount ? boqAmount : pendingTotalQty * price
-      row.contractorAmount = contractorQty * finalPrice
-      row.supervisionAmount = supervisionQty * finalPrice
-      row.headquartersAmount = headquartersQty * finalPrice
-      row.investmentAmount = investmentQty * finalPrice
-      row.yearlyAmount = (yearlyCumulativeQty + investmentQty) * finalPrice
-      row.cumulativeAmount = (lastCumulativeQty + investmentQty) * finalPrice
+      row.contractAmount = hasBoqAmount
+        ? preciseAdd(boqAmount, 0)
+        : preciseMul(pendingTotalQty, price)
+      row.contractorAmount = preciseMul(contractorQty, finalPrice)
+      row.supervisionAmount = preciseMul(supervisionQty, finalPrice)
+      row.headquartersAmount = preciseMul(headquartersQty, finalPrice)
+      row.investmentAmount = preciseMul(investmentQty, finalPrice)
+      row.yearlyAmount = preciseAdd(
+        preciseMul(yearlyCumulativeQty, finalPrice),
+        row.investmentAmount
+      )
+      row.cumulativeAmount = preciseAdd(
+        preciseMul(lastCumulativeQty, finalPrice),
+        row.investmentAmount
+      )
     }
   })
 
