@@ -2419,7 +2419,8 @@ watch(
     props.item?.baseDate,
     props.item?.startDate,
     props.item?.endDate,
-    props.item?.safetyMeasureId
+    props.item?.safetyMeasureId,
+    props.item?.updatedAt
   ],
   () => {
     if (props.item?.id) {

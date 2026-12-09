@@ -317,6 +317,47 @@ const calculatePaymentRequestAmounts = async (
   }
 }
 
+type PaymentRequestAmountRole =
+  | 'contractor'
+  | 'supervision'
+  | 'headquarters'
+  | 'investment'
+  | 'contract'
+  | 'leader'
+
+const ALL_PAYMENT_REQUEST_ROLES: PaymentRequestAmountRole[] = [
+  'contractor',
+  'supervision',
+  'headquarters',
+  'investment',
+  'contract',
+  'leader'
+]
+
+/**
+ * 当月度验工明细或附加支付项变更时，清空对应角色的持久化申请支付金额快照，
+ * 使 GET /payment-requests 回退使用实时汇总计算值（保留意见、日期、审批人及附件）。
+ */
+const clearStalePaymentRequestAmounts = async (
+  dbClient: any,
+  measurementId: string,
+  roles: PaymentRequestAmountRole[]
+) => {
+  const uniqueRoles = Array.from(new Set(roles))
+  if (!uniqueRoles.length) return
+
+  const updatePayload: Record<string, any> = {
+    updatedAt: new Date()
+  }
+  for (const role of uniqueRoles) {
+    updatePayload[`${role}PayAmt`] = null
+  }
+
+  await dbClient('monthly_payment_requests')
+    .where({ measurementId })
+    .update(updatePayload)
+}
+
 const getLeaderPayAmtSum = async (
   projectDb: any,
   measurementId: string
@@ -1931,6 +1972,8 @@ export const qualityAcceptanceRouterFactory = (): Router => {
             approveStatus: null
           })
         }
+
+        await clearStalePaymentRequestAmounts(trx, id, ALL_PAYMENT_REQUEST_ROLES)
       })
 
       return res.status(200).json({ success: true })
@@ -2103,6 +2146,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           .filter(Boolean) as Array<any>
 
         await updateMonthlyMeasurementItemsBatchFactory({ db: trx })(id, itemsToUpdate)
+        await clearStalePaymentRequestAmounts(trx, id, ALL_PAYMENT_REQUEST_ROLES)
       })
 
       return res.status(200).json({ success: true })
@@ -2438,6 +2482,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       const body = req.body || {}
 
       const fieldsToSave: any = {}
+      let extraPayUpdatedRole: PaymentRequestAmountRole | null = null
       if ('paymentAttachments' in body) {
         fieldsToSave.paymentAttachments = (body.paymentAttachments || []).map(
           (x: any) => (typeof x === 'string' ? x : x.blobId)
@@ -2490,6 +2535,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
             requiredRole,
             isServerAdminRole(req) || hasServerAdminOverride(req)
           )
+          extraPayUpdatedRole = requiredRole
         }
 
         const updatedMap = new Map<string, any>(existingMap)
@@ -2586,6 +2632,21 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         id,
         fieldsToSave
       )
+
+      if (extraPayUpdatedRole) {
+        const affectedRolesMap: Record<
+          'contractor' | 'investment' | 'contract' | 'leader',
+          PaymentRequestAmountRole[]
+        > = {
+          contractor: ['contractor', 'investment', 'contract', 'leader'],
+          investment: ['investment', 'contract', 'leader'],
+          contract: ['contract', 'leader'],
+          leader: ['leader']
+        }
+        const affected =
+          affectedRolesMap[extraPayUpdatedRole as keyof typeof affectedRolesMap] || []
+        await clearStalePaymentRequestAmounts(projectDb, id, affected)
+      }
 
       let paymentAttachments: Array<{ blobId: string; name: string }> = []
       if (
@@ -2853,6 +2914,12 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           })
         }
       } else {
+        const calculatedAmts = await calculatePaymentRequestAmounts(projectDb, id)
+        const roundMoney = (val: unknown) => {
+          const num = Number(val || 0)
+          return Number.isFinite(num) ? Math.round(num * 100) / 100 : 0
+        }
+
         const roles = [
           'contractor',
           'supervision',
@@ -2870,9 +2937,17 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           | 'contract'
           | 'leader'
         >()
+        const amtChangedRoles = new Set<
+          | 'contractor'
+          | 'supervision'
+          | 'headquarters'
+          | 'investment'
+          | 'contract'
+          | 'leader'
+        >()
         for (const role of roles) {
           const opinionKey = `req${role.charAt(0).toUpperCase() + role.slice(1)}Opinion`
-          const payAmtKey = `${role}PayAmt`
+          const payAmtKey = `${role}PayAmt` as keyof typeof calculatedAmts
 
           let hasChange = false
           if (opinionKey in body) {
@@ -2884,10 +2959,15 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           }
 
           if (payAmtKey in body) {
-            const bodyAmt = Number(body[payAmtKey] || 0)
-            const dbAmt = Number((existing as any)?.[payAmtKey] || 0)
-            if (bodyAmt !== dbAmt) {
+            const existingRaw = (existing as any)?.[payAmtKey]
+            const effectiveAmt =
+              existingRaw === null || existingRaw === undefined
+                ? roundMoney(calculatedAmts[payAmtKey])
+                : roundMoney(existingRaw)
+            const bodyAmt = roundMoney(body[payAmtKey])
+            if (bodyAmt !== effectiveAmt) {
               hasChange = true
+              amtChangedRoles.add(role)
             }
           }
 
@@ -2920,13 +3000,15 @@ export const qualityAcceptanceRouterFactory = (): Router => {
               role.charAt(0).toUpperCase() + role.slice(1)
             }Opinion`
             const dateKey = `req${role.charAt(0).toUpperCase() + role.slice(1)}Date`
-            const payAmtKey = `${role}PayAmt`
+            const payAmtKey = `${role}PayAmt` as keyof typeof calculatedAmts
 
             if (opinionKey in body) fieldsToSave[opinionKey] = body[opinionKey]
             fieldsToSave[dateKey] = new Date()
 
-            if (payAmtKey in body) {
-              fieldsToSave[payAmtKey] = Number(body[payAmtKey] || 0)
+            if (amtChangedRoles.has(role) && payAmtKey in body) {
+              const bodyAmt = roundMoney(body[payAmtKey])
+              const calcAmt = roundMoney(calculatedAmts[payAmtKey])
+              fieldsToSave[payAmtKey] = bodyAmt === calcAmt ? null : bodyAmt
             }
           }
         }
@@ -3193,6 +3275,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       ]
 
       const changedRoles = new Set<(typeof fieldRoleMap)[number]['role']>()
+      const affectedPaymentRoles = new Set<PaymentRequestAmountRole>()
 
       for (const item of items) {
         const boqItemId = item.boqItemId
@@ -3205,6 +3288,11 @@ export const qualityAcceptanceRouterFactory = (): Router => {
             const prevVal = Number(prev[key] || 0)
             if (nextVal !== prevVal) {
               changedRoles.add(role)
+              affectedPaymentRoles.add(role)
+              if (key === 'investmentQty') {
+                affectedPaymentRoles.add('contract')
+                affectedPaymentRoles.add('leader')
+              }
             }
           }
         }
@@ -3262,6 +3350,14 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         id,
         itemsToUpdate
       )
+
+      if (affectedPaymentRoles.size > 0) {
+        await clearStalePaymentRequestAmounts(
+          projectDb,
+          id,
+          Array.from(affectedPaymentRoles)
+        )
+      }
 
       // 更新主表更新时间
       await projectDb('monthly_measurements')
@@ -3374,6 +3470,8 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           investmentQty: newMeasuredQty,
           updatedAt: new Date()
         })
+
+        await clearStalePaymentRequestAmounts(trx, id, ALL_PAYMENT_REQUEST_ROLES)
 
         // 更新主表更新时间以触发详情刷新
         await trx('monthly_measurements')
