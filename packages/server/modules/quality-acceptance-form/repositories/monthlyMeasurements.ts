@@ -5,6 +5,7 @@ import {
   MonthlyMeasurementDetails,
   MonthlyPaymentDetails,
   MonthlyPaymentRequests,
+  MonthlyPaymentRequestEditLogs,
   QualityAcceptanceForms
 } from '@/modules/core/dbSchema'
 import type {
@@ -13,6 +14,8 @@ import type {
   MonthlyMeasurementDetailRecord,
   MonthlyPaymentDetailRecord,
   MonthlyPaymentRequestRecord,
+  MonthlyPaymentRequestEditChange,
+  MonthlyPaymentRequestEditLogRecord,
   QualityAcceptanceFormRecord
 } from '@/modules/core/helpers/types'
 import type { BoqItemRecord } from '@/modules/bop-item/repositories/boq'
@@ -30,6 +33,8 @@ const tables = {
     db<MonthlyPaymentDetailRecord>(MonthlyPaymentDetails.name),
   paymentRequests: (db: Knex) =>
     db<MonthlyPaymentRequestRecord>(MonthlyPaymentRequests.name),
+  paymentRequestEditLogs: (db: Knex) =>
+    db<MonthlyPaymentRequestEditLogRecord>(MonthlyPaymentRequestEditLogs.name),
   qualityForms: (db: Knex) =>
     db<QualityAcceptanceFormRecord>(QualityAcceptanceForms.name),
   boqItems: (db: Knex) => db<BoqItemRecord>(BoqItems.name)
@@ -402,6 +407,42 @@ export const upsertMonthlyPaymentRequestsFactory =
         .returning('*')
       return created
     }
+  }
+
+export const insertMonthlyPaymentRequestEditLogFactory =
+  (deps: { db: Knex }) =>
+  async (payload: {
+    measurementId: string
+    projectId: string
+    operatorId: string
+    operatorName: string
+    editReason?: string | null
+    changes: MonthlyPaymentRequestEditChange[]
+  }) => {
+    const [created] = await tables
+      .paymentRequestEditLogs(deps.db)
+      .insert({
+        id: cryptoRandomString({ length: 10 }),
+        measurementId: payload.measurementId,
+        projectId: payload.projectId,
+        operatorId: payload.operatorId,
+        operatorName: payload.operatorName,
+        editReason: payload.editReason ?? null,
+        changes: JSON.stringify(
+          payload.changes
+        ) as unknown as MonthlyPaymentRequestEditChange[],
+        createdAt: new Date()
+      })
+      .returning('*')
+    return created
+  }
+
+export const getMonthlyPaymentRequestEditLogsFactory =
+  (deps: { db: Knex }) => async (measurementId: string) => {
+    return await tables
+      .paymentRequestEditLogs(deps.db)
+      .where({ measurementId })
+      .orderBy('createdAt', 'desc')
   }
 
 export const updateMonthlyMeasurementItemsBatchFactory =

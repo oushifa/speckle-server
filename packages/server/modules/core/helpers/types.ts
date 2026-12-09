@@ -309,6 +309,33 @@ export type MonthlyPaymentRequestRecord = {
   updatedAt: Date
 }
 
+export type MonthlyPaymentRequestEditChange = {
+  role:
+    | 'contractor'
+    | 'supervision'
+    | 'headquarters'
+    | 'investment'
+    | 'contract'
+    | 'leader'
+  roleLabel: string
+  field: string
+  fieldLabel: string
+  fieldType: 'amount' | 'opinion'
+  before: number | string | null
+  after: number | string | null
+}
+
+export type MonthlyPaymentRequestEditLogRecord = {
+  id: string
+  measurementId: string
+  projectId: string
+  operatorId: string
+  operatorName: string
+  editReason?: Nullable<string>
+  changes: MonthlyPaymentRequestEditChange[]
+  createdAt: Date
+}
+
 export type MonthlyMeasurementItemRecord = {
   id: string
   measurementId: string

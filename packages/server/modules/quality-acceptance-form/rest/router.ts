@@ -53,6 +53,8 @@ import {
   upsertMonthlyPaymentDetailsFactory,
   getMonthlyPaymentRequestsFactory,
   upsertMonthlyPaymentRequestsFactory,
+  insertMonthlyPaymentRequestEditLogFactory,
+  getMonthlyPaymentRequestEditLogsFactory,
   getMonthlyMeasurementItemsFactory,
   updateMonthlyMeasurementItemsBatchFactory,
   deleteMonthlyMeasurementByIdFactory,
@@ -65,6 +67,7 @@ import {
   getQualityAcceptanceFormsByIdsFactory,
   updateQualityAcceptanceApproveStatusByIdsFactory
 } from '../repositories/monthlyMeasurements'
+import type { MonthlyPaymentRequestEditChange } from '@/modules/core/helpers/types'
 import {
   syncSettlementInfoToBudget,
   syncIntermediatePaymentInfoToBudget,
@@ -2718,6 +2721,12 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       const projectDb = await getProjectDbClient({ projectId })
       const body = req.body || {}
 
+      const requestedAdminMode = Boolean(body.adminMode)
+      const isServerAdmin = isServerAdminRole(req) || hasServerAdminOverride(req)
+      if (requestedAdminMode && !isServerAdmin) {
+        throw new ForbiddenError('仅系统管理员可在管理员模式下编辑支付申请')
+      }
+
       const existing = await getMonthlyPaymentRequestsFactory({ db: projectDb })(id)
 
       const fieldsToSave: any = {}
@@ -2727,92 +2736,206 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         )
       }
 
-      const roles = [
-        'contractor',
-        'supervision',
-        'headquarters',
-        'investment',
-        'contract',
-        'leader'
-      ] as const
+      let updated: any = existing
+      if (requestedAdminMode && isServerAdmin) {
+        const measurement = await getMonthlyMeasurementByIdFactory({ db: projectDb })(
+          id
+        )
+        if (!measurement) {
+          throw new BadRequestError('月度验工单不存在')
+        }
 
-      const changedRoles = new Set<
-        | 'contractor'
-        | 'supervision'
-        | 'headquarters'
-        | 'investment'
-        | 'contract'
-        | 'leader'
-      >()
-      for (const role of roles) {
-        const opinionKey = `req${role.charAt(0).toUpperCase() + role.slice(1)}Opinion`
-        const payAmtKey = `${role}PayAmt`
+        const calculatedAmts = await calculatePaymentRequestAmounts(projectDb, id)
+        const roundMoney = (val: unknown) => {
+          const num = Number(val || 0)
+          return Number.isFinite(num) ? Math.round(num * 100) / 100 : 0
+        }
 
-        let hasChange = false
-        if (opinionKey in body) {
-          const bodyVal = (body[opinionKey] || '').trim()
-          const dbVal = ((existing as any)?.[opinionKey] || '').trim()
-          if (bodyVal !== dbVal) {
-            hasChange = true
+        const adminRoleMeta = [
+          {
+            role: 'contractor',
+            roleLabel: '施工单位',
+            opinionLabel: '支付申请理由陈述'
+          },
+          {
+            role: 'supervision',
+            roleLabel: '施工监理',
+            opinionLabel: '施工监理意见'
+          },
+          {
+            role: 'headquarters',
+            roleLabel: '现场指挥部',
+            opinionLabel: '现场指挥部意见'
+          },
+          {
+            role: 'investment',
+            roleLabel: '投资监理',
+            opinionLabel: '投资监理意见'
+          },
+          {
+            role: 'contract',
+            roleLabel: '合约管理部',
+            opinionLabel: '合约管理部意见'
+          },
+          {
+            role: 'leader',
+            roleLabel: '分管领导',
+            opinionLabel: '分管领导意见'
           }
-        }
+        ] as const
 
-        if (payAmtKey in body) {
-          const bodyAmt = Number(body[payAmtKey] || 0)
-          const dbAmt = Number((existing as any)?.[payAmtKey] || 0)
-          if (bodyAmt !== dbAmt) {
-            hasChange = true
-          }
-        }
+        const editChanges: MonthlyPaymentRequestEditChange[] = []
 
-        if (hasChange) {
-          changedRoles.add(role)
-        }
-      }
+        for (const meta of adminRoleMeta) {
+          const capRole = meta.role.charAt(0).toUpperCase() + meta.role.slice(1)
+          const payAmtKey = `${meta.role}PayAmt` as keyof typeof calculatedAmts
+          const opinionKey = `req${capRole}Opinion`
 
-      if (changedRoles.size > 0) {
-        let hasPermission = false
-        let firstError: any = null
-
-        for (const role of changedRoles) {
-          try {
-            await checkWritePermission(
-              projectDb,
-              id,
-              userId,
-              role,
-              isServerAdminRole(req) || hasServerAdminOverride(req)
+          if (payAmtKey in body) {
+            const beforeAmt = roundMoney(
+              (existing as any)?.[payAmtKey] ?? calculatedAmts[payAmtKey]
             )
-            hasPermission = true
-          } catch (err) {
-            if (!firstError) {
-              firstError = err
+            const afterAmt = roundMoney(body[payAmtKey])
+            if (beforeAmt !== afterAmt) {
+              fieldsToSave[payAmtKey] = afterAmt
+              editChanges.push({
+                role: meta.role,
+                roleLabel: meta.roleLabel,
+                field: payAmtKey,
+                fieldLabel: '申请付款金额',
+                fieldType: 'amount',
+                before: beforeAmt,
+                after: afterAmt
+              })
+            }
+          }
+
+          if (opinionKey in body) {
+            const beforeOpinion = String((existing as any)?.[opinionKey] ?? '')
+            const afterOpinion = String(body[opinionKey] ?? '')
+            if (beforeOpinion !== afterOpinion) {
+              fieldsToSave[opinionKey] = afterOpinion
+              editChanges.push({
+                role: meta.role,
+                roleLabel: meta.roleLabel,
+                field: opinionKey,
+                fieldLabel: meta.opinionLabel,
+                fieldType: 'opinion',
+                before: beforeOpinion,
+                after: afterOpinion
+              })
             }
           }
         }
 
-        if (!hasPermission) {
-          throw firstError || new BadRequestError('没有权限修改数据')
+        if (Object.keys(fieldsToSave).length > 0) {
+          updated = await upsertMonthlyPaymentRequestsFactory({ db: projectDb })(
+            id,
+            fieldsToSave
+          )
         }
 
-        for (const role of changedRoles) {
+        if (editChanges.length > 0) {
+          const user = await db('users').where({ id: userId }).first('name', 'email')
+          const operatorName = user?.name || user?.email || userId
+          const editReason =
+            typeof body.editReason === 'string' && body.editReason.trim()
+              ? body.editReason.trim()
+              : null
+
+          await insertMonthlyPaymentRequestEditLogFactory({ db: projectDb })({
+            measurementId: id,
+            projectId,
+            operatorId: userId,
+            operatorName,
+            editReason,
+            changes: editChanges
+          })
+        }
+      } else {
+        const roles = [
+          'contractor',
+          'supervision',
+          'headquarters',
+          'investment',
+          'contract',
+          'leader'
+        ] as const
+
+        const changedRoles = new Set<
+          | 'contractor'
+          | 'supervision'
+          | 'headquarters'
+          | 'investment'
+          | 'contract'
+          | 'leader'
+        >()
+        for (const role of roles) {
           const opinionKey = `req${role.charAt(0).toUpperCase() + role.slice(1)}Opinion`
-          const dateKey = `req${role.charAt(0).toUpperCase() + role.slice(1)}Date`
           const payAmtKey = `${role}PayAmt`
 
-          if (opinionKey in body) fieldsToSave[opinionKey] = body[opinionKey]
-          fieldsToSave[dateKey] = new Date()
+          let hasChange = false
+          if (opinionKey in body) {
+            const bodyVal = (body[opinionKey] || '').trim()
+            const dbVal = ((existing as any)?.[opinionKey] || '').trim()
+            if (bodyVal !== dbVal) {
+              hasChange = true
+            }
+          }
 
           if (payAmtKey in body) {
-            fieldsToSave[payAmtKey] = Number(body[payAmtKey] || 0)
+            const bodyAmt = Number(body[payAmtKey] || 0)
+            const dbAmt = Number((existing as any)?.[payAmtKey] || 0)
+            if (bodyAmt !== dbAmt) {
+              hasChange = true
+            }
+          }
+
+          if (hasChange) {
+            changedRoles.add(role)
           }
         }
-      }
 
-      const updated = await upsertMonthlyPaymentRequestsFactory({ db: projectDb })(
-        id,
-        fieldsToSave
-      )
+        if (changedRoles.size > 0) {
+          let hasPermission = false
+          let firstError: any = null
+
+          for (const role of changedRoles) {
+            try {
+              await checkWritePermission(projectDb, id, userId, role, isServerAdmin)
+              hasPermission = true
+            } catch (err) {
+              if (!firstError) {
+                firstError = err
+              }
+            }
+          }
+
+          if (!hasPermission) {
+            throw firstError || new BadRequestError('没有权限修改数据')
+          }
+
+          for (const role of changedRoles) {
+            const opinionKey = `req${
+              role.charAt(0).toUpperCase() + role.slice(1)
+            }Opinion`
+            const dateKey = `req${role.charAt(0).toUpperCase() + role.slice(1)}Date`
+            const payAmtKey = `${role}PayAmt`
+
+            if (opinionKey in body) fieldsToSave[opinionKey] = body[opinionKey]
+            fieldsToSave[dateKey] = new Date()
+
+            if (payAmtKey in body) {
+              fieldsToSave[payAmtKey] = Number(body[payAmtKey] || 0)
+            }
+          }
+        }
+
+        updated = await upsertMonthlyPaymentRequestsFactory({ db: projectDb })(
+          id,
+          fieldsToSave
+        )
+      }
 
       let requestAttachments: Array<{ blobId: string; name: string }> = []
       if (
@@ -2872,6 +2995,17 @@ export const qualityAcceptanceRouterFactory = (): Router => {
             }
           : null
       )
+    }
+  )
+
+  app.get(
+    '/api/v1/projects/:projectId/monthly-measurements/:id/payment-requests/edit-logs',
+    authMiddlewareCreator(streamReadPermissionsPipelineFactory({ getStream })),
+    async (req: Request, res: Response) => {
+      const { projectId, id } = req.params
+      const projectDb = await getProjectDbClient({ projectId })
+      const items = await getMonthlyPaymentRequestEditLogsFactory({ db: projectDb })(id)
+      return res.status(200).json({ items })
     }
   )
 

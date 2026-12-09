@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { expect } from 'chai'
 import { matchOperationRule } from '@/modules/logs/rest/operationRules'
 
@@ -174,6 +175,30 @@ describe('operationRules - REST 操作', () => {
       rest('/api/v1/projects/p1/monthly-measurements/m1/payment-requests', 'PATCH')
         ?.opType
     ).to.equal('拨款编辑')
+    const adminEditWithReason = rest(
+      '/api/v1/projects/p1/monthly-measurements/m1/payment-requests',
+      'PATCH',
+      { adminMode: true, editReason: '修正分管领导审批金额' }
+    )
+    expect(adminEditWithReason?.opType).to.equal('管理员编辑支付申请')
+    expect(adminEditWithReason?.module).to.equal('验工计量')
+    expect(adminEditWithReason?.target).to.equal('m1')
+    expect(adminEditWithReason?.detail).to.equal(
+      '管理员模式编辑月度验工的拨款申请，单据ID: m1，修改原因: 修正分管领导审批金额'
+    )
+    expect(adminEditWithReason?.action).to.equal(
+      'work.measurement.payment.admin_update'
+    )
+    const adminEditNoReason = rest(
+      '/api/v1/projects/p1/monthly-measurements/m1/payment-requests',
+      'PATCH',
+      { adminMode: true }
+    )
+    expect(adminEditNoReason?.opType).to.equal('管理员编辑支付申请')
+    expect(adminEditNoReason?.detail).to.equal(
+      '管理员模式编辑月度验工的拨款申请，单据ID: m1'
+    )
+    expect(adminEditNoReason?.action).to.equal('work.measurement.payment.admin_update')
     expect(
       rest(
         '/api/v1/projects/p1/monthly-measurements/m1/quality-acceptance/qa1',

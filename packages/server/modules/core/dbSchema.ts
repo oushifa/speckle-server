@@ -850,6 +850,20 @@ export const MonthlyPaymentRequests = buildTableHelper('monthly_payment_requests
   'updatedAt'
 ])
 
+export const MonthlyPaymentRequestEditLogs = buildTableHelper(
+  'monthly_payment_request_edit_logs',
+  [
+    'id',
+    'measurementId',
+    'projectId',
+    'operatorId',
+    'operatorName',
+    'editReason',
+    'changes',
+    'createdAt'
+  ]
+)
+
 export const MonthlyMeasurementItems = buildTableHelper('monthly_measurement_items', [
   'id',
   'measurementId',

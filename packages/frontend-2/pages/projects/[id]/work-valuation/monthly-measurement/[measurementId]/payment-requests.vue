@@ -57,6 +57,18 @@
         </div>
       </div>
 
+      <!-- 管理员编辑模式提示条 -->
+      <div
+        v-if="isAdminOperationMode"
+        class="mb-4 rounded-lg border border-warning bg-warning/10 px-4 py-2.5 text-xs text-foreground flex items-center gap-2"
+      >
+        <ShieldCheckIcon class="h-4 w-4 text-warning shrink-0" />
+        <span>
+          当前处于管理员编辑模式，可同时编辑全部 6
+          方的「本次申请支付」金额与审批意见；保存后将保留原有审批日期并生成可跟踪的修改记录。
+        </span>
+      </div>
+
       <!-- 六方审批卡片网格（横向并排六列，自适应） -->
       <div class="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-4 mb-6">
         <!-- 1. 施工单位 -->
@@ -539,10 +551,10 @@
         </button>
 
         <button
-          v-if="isCurrentApprover"
+          v-if="canSavePaymentRequest"
           class="flex items-center gap-1.5 px-6 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded disabled:opacity-50 transition-colors focus:outline-none shadow-sm"
           :disabled="requestSaving"
-          @click="saveTab3Request"
+          @click="handleSaveClick"
         >
           <ArrowDownTrayIcon class="h-3.5 w-3.5" />
           {{ requestSaving ? '正在保存...' : '保存' }}
@@ -564,6 +576,16 @@
         >
           <PaperClipIcon class="h-3.5 w-3.5" />
           附件 ({{ paymentRequest.requestAttachments?.length || 0 }})
+        </button>
+
+        <!-- 管理员编辑记录按钮 -->
+        <button
+          v-if="isAdminOperationMode || editLogs.length > 0"
+          class="flex items-center gap-1.5 px-4 py-1.5 border border-outline-3 text-xs font-semibold rounded hover:bg-foundation-2 bg-foundation text-foreground-2 transition-colors focus:outline-none"
+          @click="openEditLogsDialog"
+        >
+          <ClockIcon class="h-3.5 w-3.5" />
+          编辑记录 ({{ editLogs.length }})
         </button>
       </div>
 
@@ -724,6 +746,120 @@
                 <div class="print-cover-date">
                   日期:{{ getPartySignInfo(party.key).date }}
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </LayoutDialog>
+
+      <!-- 管理员编辑记录弹窗 -->
+      <LayoutDialog v-model:open="editLogsDialogOpen" max-width="lg">
+        <template #header>管理员编辑记录</template>
+        <div class="space-y-4">
+          <div
+            v-if="editLogsLoading && !sortedEditLogs.length"
+            class="text-center text-xs text-foreground-2 py-8"
+          >
+            正在加载编辑记录...
+          </div>
+          <div
+            v-else-if="!sortedEditLogs.length"
+            class="text-center text-xs text-foreground-2 py-8 border border-dashed rounded-lg border-outline-3"
+          >
+            暂无管理员编辑记录
+          </div>
+          <div v-else class="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
+            <div
+              v-for="log in sortedEditLogs"
+              :key="log.id"
+              class="rounded-lg border border-outline-3 bg-foundation-2 p-3 space-y-2.5 text-xs"
+            >
+              <div
+                class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-3 pb-2"
+              >
+                <div class="flex items-center gap-2">
+                  <span class="font-semibold text-foreground">
+                    {{ log.operatorName || log.operatorId || '系统管理员' }}
+                  </span>
+                  <span class="text-[11px] text-foreground-2 font-mono">
+                    {{ formatDateTime(log.createdAt) }}
+                  </span>
+                </div>
+                <span class="text-[11px] text-foreground-2">
+                  共 {{ log.changes?.length || 0 }} 项变更
+                </span>
+              </div>
+
+              <div
+                v-if="log.editReason"
+                class="rounded bg-foundation px-2.5 py-1.5 border border-outline-3 text-foreground"
+              >
+                <span class="text-foreground-2 font-medium">修改原因：</span>
+                <span>{{ log.editReason }}</span>
+              </div>
+
+              <div
+                v-if="log.changes?.length"
+                class="overflow-x-auto rounded border border-outline-3 bg-foundation"
+              >
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr
+                      class="bg-foundation-2 border-b border-outline-3 text-foreground-2"
+                    >
+                      <th class="px-2.5 py-1.5 font-medium whitespace-nowrap">
+                        审批方
+                      </th>
+                      <th class="px-2.5 py-1.5 font-medium whitespace-nowrap">字段</th>
+                      <th class="px-2.5 py-1.5 font-medium">修改前</th>
+                      <th class="px-2.5 py-1.5 font-medium">修改后</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="(change, cIdx) in log.changes"
+                      :key="`${log.id}-${change.field}-${cIdx}`"
+                      class="border-b border-outline-3 last:border-b-0"
+                    >
+                      <td
+                        class="px-2.5 py-1.5 font-medium text-foreground whitespace-nowrap"
+                      >
+                        {{ getEditLogChangeMeta(change).roleLabel }}
+                      </td>
+                      <td class="px-2.5 py-1.5 text-foreground-2 whitespace-nowrap">
+                        {{ getEditLogChangeMeta(change).fieldLabel }}
+                      </td>
+                      <td
+                        class="px-2.5 py-1.5 text-foreground-2 break-all whitespace-pre-wrap"
+                        :class="{
+                          'font-mono':
+                            getEditLogChangeMeta(change).fieldType === 'amount'
+                        }"
+                      >
+                        {{
+                          formatAdminChangeValue(
+                            getEditLogChangeMeta(change).fieldType,
+                            change.before
+                          )
+                        }}
+                      </td>
+                      <td
+                        class="px-2.5 py-1.5 text-primary font-medium break-all whitespace-pre-wrap"
+                        :class="{
+                          'font-mono':
+                            getEditLogChangeMeta(change).fieldType === 'amount'
+                        }"
+                      >
+                        {{
+                          formatAdminChangeValue(
+                            getEditLogChangeMeta(change).fieldType,
+                            change.after
+                          )
+                        }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
@@ -949,6 +1085,73 @@
       :loading="deletingAttachment"
       @confirm="executeDeleteAttachment"
     />
+
+    <!-- 管理员保存二次确认弹窗 -->
+    <CommonConfirmDialog
+      v-model:open="adminSaveConfirmOpen"
+      title="确认保存管理员修改"
+      confirm-text="确认保存"
+      max-width="md"
+      :loading="requestSaving"
+      :confirm-disabled="requestSaving"
+      :close-on-confirm="false"
+      @confirm="executeAdminSave"
+    >
+      <div class="space-y-3 text-xs">
+        <div
+          class="rounded border border-warning/40 bg-warning/10 px-3 py-2 text-foreground leading-relaxed"
+        >
+          本次操作将直接修改支付申请表数据，不会覆盖原有审批日期，并生成可跟踪的修改记录。
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="font-semibold text-foreground">
+            待修改明细 ({{ pendingAdminChanges.length }} 项)
+          </div>
+          <div class="max-h-56 overflow-y-auto space-y-2 pr-1">
+            <div
+              v-for="change in pendingAdminChanges"
+              :key="change.field"
+              class="rounded border border-outline-3 bg-foundation-2 p-2.5 space-y-1"
+            >
+              <div class="font-medium text-foreground">
+                {{ change.roleLabel }} · {{ change.fieldLabel }}
+              </div>
+              <div
+                class="flex flex-wrap items-center gap-1.5 text-[11px] leading-relaxed"
+              >
+                <span
+                  class="text-foreground-2 line-through break-all whitespace-pre-wrap"
+                  :class="{ 'font-mono': change.fieldType === 'amount' }"
+                >
+                  {{ formatAdminChangeValue(change.fieldType, change.before) }}
+                </span>
+                <span class="text-foreground-2">→</span>
+                <span
+                  class="text-primary font-semibold break-all whitespace-pre-wrap"
+                  :class="{ 'font-mono': change.fieldType === 'amount' }"
+                >
+                  {{ formatAdminChangeValue(change.fieldType, change.after) }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <label class="block font-medium text-foreground">
+            修改原因
+            <span class="text-foreground-2 font-normal">(选填)</span>
+          </label>
+          <textarea
+            v-model="adminEditReason"
+            rows="3"
+            placeholder="请输入修改原因（选填）..."
+            class="w-full rounded border border-outline-3 bg-foundation p-2 text-xs text-foreground focus:border-primary focus:outline-none resize-none"
+          />
+        </div>
+      </div>
+    </CommonConfirmDialog>
   </div>
 </template>
 
@@ -958,7 +1161,9 @@ import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue'
 import {
   PaperClipIcon,
   ArrowDownTrayIcon,
-  PrinterIcon
+  PrinterIcon,
+  ShieldCheckIcon,
+  ClockIcon
 } from '@heroicons/vue/24/outline'
 import dayjs from 'dayjs'
 import { useQuery } from '@vue/apollo-composable'
@@ -1103,11 +1308,190 @@ const normalizePaymentRequest = (
   ...(data || {}),
   lastCumulativePayment: roundMoney(data?.lastCumulativePayment),
   contractAmount: roundMoney(data?.contractAmount),
-  requestAttachments: data?.requestAttachments || []
+  contractorPayAmt: roundMoney(data?.contractorPayAmt),
+  supervisionPayAmt: roundMoney(data?.supervisionPayAmt),
+  headquartersPayAmt: roundMoney(data?.headquartersPayAmt),
+  investmentPayAmt: roundMoney(data?.investmentPayAmt),
+  contractPayAmt: roundMoney(data?.contractPayAmt),
+  leaderPayAmt: roundMoney(data?.leaderPayAmt),
+  reqContractorOpinion: String(data?.reqContractorOpinion ?? ''),
+  reqSupervisionOpinion: String(data?.reqSupervisionOpinion ?? ''),
+  reqHeadquartersOpinion: String(data?.reqHeadquartersOpinion ?? ''),
+  reqInvestmentOpinion: String(data?.reqInvestmentOpinion ?? ''),
+  reqContractOpinion: String(data?.reqContractOpinion ?? ''),
+  reqLeaderOpinion: String(data?.reqLeaderOpinion ?? ''),
+  requestAttachments: (data?.requestAttachments || []).map((att) => ({ ...att }))
 })
 
+const clonePaymentRequestSnapshot = (
+  data: PaymentRequestState
+): PaymentRequestState => {
+  const normalized = normalizePaymentRequest(data)
+  return {
+    ...normalized,
+    requestAttachments: (normalized.requestAttachments || []).map((att) => ({ ...att }))
+  }
+}
+
+type AdminEditRole =
+  | 'contractor'
+  | 'supervision'
+  | 'headquarters'
+  | 'investment'
+  | 'contract'
+  | 'leader'
+
+type AdminEditFieldType = 'amount' | 'opinion'
+
+type AdminEditAmountField =
+  | 'contractorPayAmt'
+  | 'supervisionPayAmt'
+  | 'headquartersPayAmt'
+  | 'investmentPayAmt'
+  | 'contractPayAmt'
+  | 'leaderPayAmt'
+
+type AdminEditOpinionField =
+  | 'reqContractorOpinion'
+  | 'reqSupervisionOpinion'
+  | 'reqHeadquartersOpinion'
+  | 'reqInvestmentOpinion'
+  | 'reqContractOpinion'
+  | 'reqLeaderOpinion'
+
+type AdminEditFieldConfig = {
+  role: AdminEditRole
+  roleLabel: string
+  field: AdminEditAmountField | AdminEditOpinionField
+  fieldLabel: string
+  fieldType: AdminEditFieldType
+}
+
+type AdminPendingChange = {
+  role: AdminEditRole
+  roleLabel: string
+  field: AdminEditAmountField | AdminEditOpinionField
+  fieldLabel: string
+  fieldType: AdminEditFieldType
+  before: number | string
+  after: number | string
+}
+
+type PaymentRequestEditLogChange = {
+  role?: string
+  roleLabel?: string
+  field: string
+  fieldLabel?: string
+  fieldType?: AdminEditFieldType | string
+  before: number | string | null
+  after: number | string | null
+}
+
+type PaymentRequestEditLogItem = {
+  id: string
+  operatorId?: string | null
+  operatorName?: string | null
+  editReason?: string | null
+  createdAt: string | number
+  changes: PaymentRequestEditLogChange[]
+}
+
+const ADMIN_EDIT_FIELDS: AdminEditFieldConfig[] = [
+  {
+    role: 'contractor',
+    roleLabel: '施工单位',
+    field: 'contractorPayAmt',
+    fieldLabel: '本次申请支付',
+    fieldType: 'amount'
+  },
+  {
+    role: 'contractor',
+    roleLabel: '施工单位',
+    field: 'reqContractorOpinion',
+    fieldLabel: '支付申请理由陈述',
+    fieldType: 'opinion'
+  },
+  {
+    role: 'supervision',
+    roleLabel: '施工监理',
+    field: 'supervisionPayAmt',
+    fieldLabel: '本次申请支付',
+    fieldType: 'amount'
+  },
+  {
+    role: 'supervision',
+    roleLabel: '施工监理',
+    field: 'reqSupervisionOpinion',
+    fieldLabel: '施工监理意见',
+    fieldType: 'opinion'
+  },
+  {
+    role: 'headquarters',
+    roleLabel: '现场指挥部',
+    field: 'headquartersPayAmt',
+    fieldLabel: '本次申请支付',
+    fieldType: 'amount'
+  },
+  {
+    role: 'headquarters',
+    roleLabel: '现场指挥部',
+    field: 'reqHeadquartersOpinion',
+    fieldLabel: '现场指挥部意见',
+    fieldType: 'opinion'
+  },
+  {
+    role: 'investment',
+    roleLabel: '投资监理',
+    field: 'investmentPayAmt',
+    fieldLabel: '本次申请支付',
+    fieldType: 'amount'
+  },
+  {
+    role: 'investment',
+    roleLabel: '投资监理',
+    field: 'reqInvestmentOpinion',
+    fieldLabel: '投资监理意见',
+    fieldType: 'opinion'
+  },
+  {
+    role: 'contract',
+    roleLabel: '合约管理部',
+    field: 'contractPayAmt',
+    fieldLabel: '本次申请支付',
+    fieldType: 'amount'
+  },
+  {
+    role: 'contract',
+    roleLabel: '合约管理部',
+    field: 'reqContractOpinion',
+    fieldLabel: '合约管理部意见',
+    fieldType: 'opinion'
+  },
+  {
+    role: 'leader',
+    roleLabel: '分管领导',
+    field: 'leaderPayAmt',
+    fieldLabel: '本次申请支付',
+    fieldType: 'amount'
+  },
+  {
+    role: 'leader',
+    roleLabel: '分管领导',
+    field: 'reqLeaderOpinion',
+    fieldLabel: '分管领导意见',
+    fieldType: 'opinion'
+  }
+]
+
 const paymentRequest = ref<PaymentRequestState>(createDefaultPaymentRequest())
+const initialSnapshot = ref<PaymentRequestState | null>(null)
 const requestSaving = ref(false)
+const adminSaveConfirmOpen = ref(false)
+const adminEditReason = ref('')
+const pendingAdminChanges = ref<AdminPendingChange[]>([])
+const editLogs = ref<PaymentRequestEditLogItem[]>([])
+const editLogsLoading = ref(false)
+const editLogsDialogOpen = ref(false)
 
 const attachmentsDialogOpen = ref(false)
 const previewDialogOpen = ref(false)
@@ -1320,7 +1704,9 @@ const applicantUnitName = computed(() => {
   return '费用申请单位'
 })
 const route = useRoute()
-const isAdminOperationMode = computed(() => route.query.adminMode === '1')
+const isAdminOperationMode = computed(
+  () => isAdmin.value && route.query.adminMode === '1'
+)
 
 // 流程回退到开始节点后，「开始」步骤重新变为待办，仅创建人或管理员
 // 应恢复编辑权限。此时即便 URL 未带 mode=edit，也不应再被当作只读。
@@ -1376,6 +1762,18 @@ const coverParties = [
 ]
 
 const permissions = computed(() => {
+  if (isAdminOperationMode.value) {
+    return {
+      contractor: true,
+      supervision: true,
+      headquarters: true,
+      investment: true,
+      contract: true,
+      leader: true,
+      owner: true
+    }
+  }
+
   const result = {
     contractor: false,
     supervision: false,
@@ -1487,6 +1885,10 @@ const isCurrentApprover = computed(() => {
 
   return false
 })
+
+const canSavePaymentRequest = computed(
+  () => isCurrentApprover.value || isAdminOperationMode.value
+)
 
 const getStepUserDisplay = (stepName: string) => {
   if (!props.flowInstance) return ''
@@ -1654,6 +2056,48 @@ const investmentState = computed(() => getCardSignerState('investmentApprover'))
 const contractState = computed(() => getCardSignerState('contractApprover'))
 const leaderState = computed(() => getCardSignerState('leader'))
 
+const sortedEditLogs = computed(() => {
+  return [...editLogs.value].sort((a, b) => {
+    const ta = new Date(a.createdAt).getTime() || Number(a.createdAt) || 0
+    const tb = new Date(b.createdAt).getTime() || Number(b.createdAt) || 0
+    return tb - ta
+  })
+})
+
+const loadEditLogs = async () => {
+  if (!props.item?.id || !props.projectId) {
+    editLogs.value = []
+    return
+  }
+  editLogsLoading.value = true
+  try {
+    const res = await $fetch<
+      | PaymentRequestEditLogItem[]
+      | { items?: PaymentRequestEditLogItem[]; logs?: PaymentRequestEditLogItem[] }
+    >(
+      `${apiOrigin}/api/v1/projects/${props.projectId}/monthly-measurements/${props.item.id}/payment-requests/edit-logs`
+    )
+    if (Array.isArray(res)) {
+      editLogs.value = res
+    } else if (Array.isArray(res?.items)) {
+      editLogs.value = res.items
+    } else if (Array.isArray(res?.logs)) {
+      editLogs.value = res.logs
+    } else {
+      editLogs.value = []
+    }
+  } catch {
+    // 静默处理错误
+  } finally {
+    editLogsLoading.value = false
+  }
+}
+
+const openEditLogsDialog = () => {
+  editLogsDialogOpen.value = true
+  void loadEditLogs()
+}
+
 // 载入 Tab 3 数据
 const loadTab3Data = async () => {
   if (!props.item?.id || !props.projectId) return
@@ -1661,8 +2105,150 @@ const loadTab3Data = async () => {
     const data = await $fetch<Partial<PaymentRequestState>>(
       `${apiOrigin}/api/v1/projects/${props.projectId}/monthly-measurements/${props.item.id}/payment-requests`
     )
-    paymentRequest.value = normalizePaymentRequest(data)
+    const normalized = normalizePaymentRequest(data)
+    paymentRequest.value = normalized
+    initialSnapshot.value = clonePaymentRequestSnapshot(normalized)
   } catch {}
+  void loadEditLogs()
+}
+
+const getAdminPendingChanges = (): AdminPendingChange[] => {
+  const base = initialSnapshot.value || createDefaultPaymentRequest()
+  const current = paymentRequest.value
+  const changes: AdminPendingChange[] = []
+
+  for (const item of ADMIN_EDIT_FIELDS) {
+    if (item.fieldType === 'amount') {
+      const before = roundMoney(base[item.field])
+      const after = roundMoney(current[item.field])
+      if (before !== after) {
+        changes.push({
+          role: item.role,
+          roleLabel: item.roleLabel,
+          field: item.field,
+          fieldLabel: item.fieldLabel,
+          fieldType: item.fieldType,
+          before,
+          after
+        })
+      }
+    } else {
+      const before = String(base[item.field] ?? '')
+      const after = String(current[item.field] ?? '')
+      if (before !== after) {
+        changes.push({
+          role: item.role,
+          roleLabel: item.roleLabel,
+          field: item.field,
+          fieldLabel: item.fieldLabel,
+          fieldType: item.fieldType,
+          before,
+          after
+        })
+      }
+    }
+  }
+
+  return changes
+}
+
+const getEditLogChangeMeta = (change: PaymentRequestEditLogChange) => {
+  const fallback = ADMIN_EDIT_FIELDS.find((item) => item.field === change.field)
+  const inferredType: AdminEditFieldType =
+    change.fieldType === 'amount' || change.fieldType === 'opinion'
+      ? change.fieldType
+      : fallback?.fieldType || (change.field.endsWith('PayAmt') ? 'amount' : 'opinion')
+
+  return {
+    roleLabel: change.roleLabel || fallback?.roleLabel || change.role || '-',
+    fieldLabel: change.fieldLabel || fallback?.fieldLabel || change.field,
+    fieldType: inferredType
+  }
+}
+
+const formatAdminChangeValue = (
+  fieldType: AdminEditFieldType | string,
+  value: unknown
+) => {
+  if (fieldType === 'amount') {
+    return formatMoney(Number(value ?? 0))
+  }
+  if (value === null || value === undefined) return '（空）'
+  const str = String(value)
+  return str.length > 0 ? str : '（空）'
+}
+
+const handleSaveClick = async () => {
+  if (!isAdminOperationMode.value) {
+    await saveTab3Request()
+    return
+  }
+
+  const changes = getAdminPendingChanges()
+  if (!changes.length) {
+    triggerNotification({
+      title: '无需保存',
+      description: '未检测到任何金额或意见变更',
+      type: ToastNotificationType.Info
+    })
+    return
+  }
+
+  pendingAdminChanges.value = changes
+  adminEditReason.value = ''
+  adminSaveConfirmOpen.value = true
+}
+
+const executeAdminSave = async () => {
+  if (!props.item?.id || !props.projectId || requestSaving.value) return
+  requestSaving.value = true
+  try {
+    const body: Record<string, any> = {
+      adminMode: true,
+      editReason: adminEditReason.value.trim() || undefined,
+      contractorPayAmt: roundMoney(paymentRequest.value.contractorPayAmt),
+      supervisionPayAmt: roundMoney(paymentRequest.value.supervisionPayAmt),
+      headquartersPayAmt: roundMoney(paymentRequest.value.headquartersPayAmt),
+      investmentPayAmt: roundMoney(paymentRequest.value.investmentPayAmt),
+      contractPayAmt: roundMoney(paymentRequest.value.contractPayAmt),
+      leaderPayAmt: roundMoney(paymentRequest.value.leaderPayAmt),
+      reqContractorOpinion: String(paymentRequest.value.reqContractorOpinion ?? ''),
+      reqSupervisionOpinion: String(paymentRequest.value.reqSupervisionOpinion ?? ''),
+      reqHeadquartersOpinion: String(paymentRequest.value.reqHeadquartersOpinion ?? ''),
+      reqInvestmentOpinion: String(paymentRequest.value.reqInvestmentOpinion ?? ''),
+      reqContractOpinion: String(paymentRequest.value.reqContractOpinion ?? ''),
+      reqLeaderOpinion: String(paymentRequest.value.reqLeaderOpinion ?? '')
+    }
+
+    const updated = await $fetch<Partial<PaymentRequestState>>(
+      `${apiOrigin}/api/v1/projects/${props.projectId}/monthly-measurements/${props.item.id}/payment-requests`,
+      {
+        method: 'PATCH',
+        body
+      }
+    )
+    const normalized = normalizePaymentRequest(updated)
+    paymentRequest.value = normalized
+    initialSnapshot.value = clonePaymentRequestSnapshot(normalized)
+    adminSaveConfirmOpen.value = false
+    adminEditReason.value = ''
+    pendingAdminChanges.value = []
+    await loadEditLogs()
+    emit('refetch')
+    triggerNotification({
+      title: '保存成功',
+      description: '费用支付申请表管理员修改已保存！',
+      type: ToastNotificationType.Success
+    })
+  } catch (err: any) {
+    triggerNotification({
+      title: '保存失败',
+      description: err?.data?.error || err?.data?.message || '保存失败',
+      type: ToastNotificationType.Danger
+    })
+  } finally {
+    requestSaving.value = false
+  }
 }
 
 const saveTab3Request = async () => {
@@ -1717,7 +2303,9 @@ const saveTab3Request = async () => {
         body
       }
     )
-    paymentRequest.value = normalizePaymentRequest(updated)
+    const normalized = normalizePaymentRequest(updated)
+    paymentRequest.value = normalized
+    initialSnapshot.value = clonePaymentRequestSnapshot(normalized)
     emit('refetch')
     triggerNotification({
       title: '保存成功',
@@ -1812,6 +2400,16 @@ const formatDate = (value: any) => {
     return dayjs(ts).format('YYYY-MM-DD')
   }
   return dayjs(String(value)).format('YYYY-MM-DD')
+}
+
+const formatDateTime = (value: string | number | null | undefined) => {
+  if (!value) return '-'
+  const ts = Number(value)
+  if (!Number.isNaN(ts) && ts > 0) {
+    return dayjs(ts).format('YYYY-MM-DD HH:mm:ss')
+  }
+  const parsed = dayjs(String(value))
+  return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm:ss') : String(value)
 }
 
 // 深度监听月度验工单 props 变化

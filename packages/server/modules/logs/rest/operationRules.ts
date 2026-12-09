@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * 操作日志业务规则匹配（纯函数，便于单元测试）。
  *
@@ -366,6 +367,19 @@ export const matchOperationRule = (
     method === 'PATCH'
   ) {
     const id = path.split('/monthly-measurements/')[1]?.split('/')[0] || '月度验工'
+    if (body?.adminMode === true) {
+      const editReason =
+        typeof body?.editReason === 'string' ? body.editReason.trim() : ''
+      return {
+        opType: '管理员编辑支付申请',
+        module: '验工计量',
+        target: id,
+        detail: editReason
+          ? `管理员模式编辑月度验工的拨款申请，单据ID: ${id}，修改原因: ${editReason}`
+          : `管理员模式编辑月度验工的拨款申请，单据ID: ${id}`,
+        action: 'work.measurement.payment.admin_update'
+      }
+    }
     return {
       opType: '拨款编辑',
       module: '验工计量',
