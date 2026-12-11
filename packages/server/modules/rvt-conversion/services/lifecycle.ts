@@ -24,6 +24,7 @@ import {
   buildRvtJobLogContext,
   createRvtConvertLogger
 } from '@/modules/rvt-conversion/services/logging'
+import { triggerAutoModelValidation } from '@/modules/model-validation/services/runner'
 
 const serviceUpdater = 'rvt-conversion-service'
 const lifecycleLogger = createRvtConvertLogger('lifecycle')
@@ -843,6 +844,15 @@ export const completeRvtConversionJob = async (
     await resumeRelatedModelSyncTasksAfterRvtSuccess({
       projectDb,
       job: updatedJob || job
+    })
+    triggerAutoModelValidation({
+      projectId: job.projectId,
+      modelId: job.modelId,
+      versionId: params.versionId,
+      fileUploadId: job.sourceFileId,
+      fileType: 'rvt',
+      userId: job.creator,
+      conversionTaskId: job.id
     })
   }
 

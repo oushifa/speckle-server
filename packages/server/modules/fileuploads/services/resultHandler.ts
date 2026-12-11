@@ -25,6 +25,7 @@ import { getProjectDbClient } from '@/modules/multiregion/utils/dbSelector'
 import { emitModelSyncTaskUpdated } from '@/modules/model-sync/services/events'
 import type { ProjectModelSyncTaskRecord } from '@/modules/model-sync/repositories/tasks'
 import { runModelSyncTaskFactory } from '@/modules/model-sync/services/taskRunner'
+import { triggerAutoModelValidation } from '@/modules/model-validation/services/runner'
 
 type OnFileImportResultDeps = {
   getFileInfo: GetFileInfoV2
@@ -238,6 +239,16 @@ export const onFileImportResultFactory =
         }
 
         resumeRelatedModelSyncTasks(affectedTasks, boundLogger)
+
+        triggerAutoModelValidation({
+          projectId: fileInfo.projectId,
+          modelId: fileInfo.modelId,
+          versionId: convertedCommitId,
+          fileUploadId: blobId,
+          fileType: fileInfo.fileType,
+          userId: fileInfo.userId,
+          conversionTaskId: blobId
+        })
       }
     } catch (taskSyncErr) {
       logger.warn(

@@ -131,6 +131,7 @@ const getEnabledModuleNames = () => {
     'gatekeeperCore',
     'multiregion',
     'model-sync',
+    'model-validation',
     'viewer',
     'roaming'
   ]

@@ -8,10 +8,23 @@ const packageRoot = path.resolve(__dirname, '..')
 
 const assetsToCopy = [
   {
-    source: path.join(packageRoot, 'modules/progress/java/ProgressPlanMppExtractor.java'),
+    source: path.join(
+      packageRoot,
+      'modules/progress/java/ProgressPlanMppExtractor.java'
+    ),
     target: path.join(
       packageRoot,
       'dist/modules/progress/java/ProgressPlanMppExtractor.java'
+    )
+  },
+  {
+    source: path.join(
+      packageRoot,
+      'modules/model-validation/assets/模型导入基础校验报告_模板.docx'
+    ),
+    target: path.join(
+      packageRoot,
+      'dist/modules/model-validation/assets/模型导入基础校验报告_模板.docx'
     )
   }
 ]
