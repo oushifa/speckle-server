@@ -219,6 +219,7 @@
                 step="any"
                 :disabled="!permissions.contractor"
                 class="w-full text-right bg-foundation border border-outline-3 rounded px-1 py-0.5 focus:outline-none focus:border-primary disabled:opacity-60 font-mono text-[11px]"
+                @input="handleExtraPayInput"
               />
             </td>
             <td class="px-2 py-1 border-r border-outline-3 w-28">
@@ -228,6 +229,7 @@
                 step="any"
                 :disabled="!permissions.investment"
                 class="w-full text-right bg-foundation border border-outline-3 rounded px-1 py-0.5 focus:outline-none focus:border-primary disabled:opacity-60 font-mono text-[11px]"
+                @input="handleExtraPayInput"
               />
             </td>
             <td class="px-2 py-1 border-r border-outline-3 w-28">
@@ -237,6 +239,7 @@
                 step="any"
                 :disabled="!permissions.contract"
                 class="w-full text-right bg-foundation border border-outline-3 rounded px-1 py-0.5 focus:outline-none focus:border-primary disabled:opacity-60 font-mono text-[11px]"
+                @input="handleExtraPayInput"
               />
             </td>
             <td class="px-2 py-1 border-r border-outline-3 w-28">
@@ -246,6 +249,7 @@
                 step="any"
                 :disabled="!permissions.leader"
                 class="w-full text-right bg-foundation border border-outline-3 rounded px-1 py-0.5 focus:outline-none focus:border-primary disabled:opacity-60 font-mono text-[11px]"
+                @input="handleExtraPayInput"
               />
             </td>
             <td
@@ -309,6 +313,7 @@
             placeholder="请输入"
             :disabled="!canEditInterimAmounts"
             class="flex-grow text-xs bg-foundation border border-outline-3 rounded px-3 py-1.5 focus:outline-none focus:border-primary disabled:opacity-60 font-mono"
+            @input="handleInterimPayProgressInput"
           />
         </div>
         <div class="flex items-center gap-2">
@@ -735,7 +740,7 @@
 <script setup lang="ts">
 /* eslint-disable */
 import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue'
-import { preciseAdd } from '~~/lib/common/helpers/preciseMath'
+import { preciseAdd, roundWan6, yuanToWan } from '~~/lib/common/helpers/preciseMath'
 import {
   PaperClipIcon,
   ArrowDownTrayIcon,
@@ -765,6 +770,7 @@ type MonthlyMeasurementNode = {
   currentStepName?: string | null
   currentStepApprovers?: string[] | null
   roundName?: string | null
+  updatedAt?: string | number | null
   creator?: {
     id: string
     name: string
@@ -1255,44 +1261,82 @@ const canEditInterimAmounts = computed(() => {
   )
 })
 
-// 载入聚合工程列表数据
-const loadAggregatedItems = async () => {
-  if (!props.item?.id || !props.projectId) return
-  try {
-    const items = await $fetch<any[]>(
-      `${apiOrigin}/api/v1/projects/${props.projectId}/monthly-measurements/${props.item.id}/aggregated-items`
-    )
-    aggregatedItems.value = items
-  } catch {
-    aggregatedItems.value = []
-  }
-}
+const isTab2Loaded = ref(false)
+const isInterimPayManuallyEdited = ref(false)
 
-// 载入 Tab 2 数据
-const loadTab2Data = async () => {
-  if (!props.item?.id || !props.projectId) return
-  try {
-    const data = await $fetch<any>(
-      `${apiOrigin}/api/v1/projects/${props.projectId}/monthly-measurements/${props.item.id}/payment-details`
-    )
-    paymentDetails.value = {
-      ...data,
-      paymentAttachments: data.paymentAttachments || [],
-      extraPayItems: data.extraPayItems || []
-    }
-  } catch {}
-}
+// 当前节点对应的中间支付单「本期实际支付款 (元)」，与支付申请单/中间支付单汇总保持一致
+const effectiveActualPayAmount = computed(() => {
+  if (permissions.value.contractor) return Number(totalSums.value.contractorPayAmt || 0)
+  if (permissions.value.investment) return Number(totalSums.value.investmentPayAmt || 0)
+  if (permissions.value.contract) return Number(totalSums.value.contractPayAmt || 0)
+  return Number(totalSums.value.leaderPayAmt || 0)
+})
 
-watch(
-  () => totalSums.value.investmentAmount,
-  (investmentAmount) => {
-    const current = Number(paymentDetails.value.interimPayProgress || 0)
-    if (current > 0) return
-    const suggested = Number(investmentAmount || 0) / 10000
-    if (!Number.isFinite(suggested) || suggested <= 0) return
-    paymentDetails.value.interimPayProgress = Math.round(suggested * 100) / 100
-  }
+const suggestedInterimPayProgress = computed(() =>
+  yuanToWan(effectiveActualPayAmount.value)
 )
+
+const handleInterimPayProgressInput = () => {
+  isInterimPayManuallyEdited.value =
+    roundWan6(paymentDetails.value.interimPayProgress) !==
+    suggestedInterimPayProgress.value
+}
+
+const handleExtraPayInput = () => {
+  isInterimPayManuallyEdited.value = false
+  paymentDetails.value.interimPayProgress = suggestedInterimPayProgress.value
+}
+
+// 统一顺序载入聚合工程列表与 Tab 2 数据，避免并行赋值触发旧值残留
+const loadAllTab2Data = async () => {
+  if (!props.item?.id || !props.projectId) return
+  try {
+    const [itemsRes, dataRes] = await Promise.allSettled([
+      $fetch<any[]>(
+        `${apiOrigin}/api/v1/projects/${props.projectId}/monthly-measurements/${props.item.id}/aggregated-items`
+      ),
+      $fetch<any>(
+        `${apiOrigin}/api/v1/projects/${props.projectId}/monthly-measurements/${props.item.id}/payment-details`
+      )
+    ])
+
+    aggregatedItems.value =
+      itemsRes.status === 'fulfilled' && Array.isArray(itemsRes.value)
+        ? itemsRes.value
+        : []
+
+    if (dataRes.status === 'fulfilled' && dataRes.value) {
+      const data = dataRes.value
+      const hasSavedInterim =
+        data.interimPayProgress !== null && data.interimPayProgress !== undefined
+      const baseline =
+        data.calculatedInterimPayProgress !== null &&
+        data.calculatedInterimPayProgress !== undefined
+          ? roundWan6(data.calculatedInterimPayProgress)
+          : suggestedInterimPayProgress.value
+      const nextInterim = hasSavedInterim
+        ? roundWan6(data.interimPayProgress)
+        : baseline
+
+      isInterimPayManuallyEdited.value = hasSavedInterim && nextInterim !== baseline
+
+      paymentDetails.value = {
+        ...data,
+        interimPayProgress: nextInterim,
+        migrantWorkerSalary: roundWan6(data.migrantWorkerSalary),
+        paymentAttachments: data.paymentAttachments || [],
+        extraPayItems: data.extraPayItems || []
+      }
+    }
+  } finally {
+    isTab2Loaded.value = true
+  }
+}
+
+watch(suggestedInterimPayProgress, (nextVal) => {
+  if (!isTab2Loaded.value || isInterimPayManuallyEdited.value) return
+  paymentDetails.value.interimPayProgress = nextVal
+})
 
 const saveTab2Payment = async () => {
   if (!props.item?.id || !props.projectId) return
@@ -1302,8 +1346,8 @@ const saveTab2Payment = async () => {
       paymentAttachments: paymentDetails.value.paymentAttachments
     }
     if (canEditInterimAmounts.value) {
-      body.interimPayProgress = Number(paymentDetails.value.interimPayProgress || 0)
-      body.migrantWorkerSalary = Number(paymentDetails.value.migrantWorkerSalary || 0)
+      body.interimPayProgress = roundWan6(paymentDetails.value.interimPayProgress)
+      body.migrantWorkerSalary = roundWan6(paymentDetails.value.migrantWorkerSalary)
       body.interimRemark = paymentDetails.value.interimRemark
     }
     if (
@@ -1322,7 +1366,7 @@ const saveTab2Payment = async () => {
         body
       }
     )
-    await loadTab2Data()
+    await loadAllTab2Data()
     emit('refetch')
     triggerNotification({
       title: '保存成功',
@@ -1422,12 +1466,12 @@ watch(
     props.item?.baseDate,
     props.item?.startDate,
     props.item?.endDate,
-    props.item?.safetyMeasureId
+    props.item?.safetyMeasureId,
+    props.item?.updatedAt
   ],
   () => {
     if (props.item?.id) {
-      void loadAggregatedItems()
-      void loadTab2Data()
+      void loadAllTab2Data()
     }
   },
   { immediate: true }

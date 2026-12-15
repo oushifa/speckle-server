@@ -6,7 +6,13 @@ import {
   expandComponentCodeRange,
   findInvalidComponentCodeRanges
 } from '@/modules/shared/utils/componentCodeRange'
-import { preciseAdd, preciseMul, wanToYuan } from '@/modules/shared/helpers/preciseMath'
+import {
+  preciseAdd,
+  preciseMul,
+  roundWan6,
+  wanToYuan,
+  yuanToWan
+} from '@/modules/shared/helpers/preciseMath'
 import { z } from 'zod'
 import { validateRequest } from 'zod-express'
 import type Busboy from 'busboy'
@@ -356,6 +362,24 @@ const clearStalePaymentRequestAmounts = async (
   await dbClient('monthly_payment_requests')
     .where({ measurementId })
     .update(updatePayload)
+}
+
+/**
+ * 同步中间支付单「本期应支付进度款 (万元)」，使其与本期实际支付款（leaderPayAmt，含附加支付项）一致并保留角分（6 位小数）。
+ */
+const syncInterimPayProgress = async (
+  dbClient: any,
+  measurementId: string
+): Promise<number> => {
+  const calculatedAmts = await calculatePaymentRequestAmounts(dbClient, measurementId)
+  const nextInterimPayProgress = yuanToWan(calculatedAmts.leaderPayAmt)
+
+  await dbClient('monthly_payment_details').where({ measurementId }).update({
+    interimPayProgress: nextInterimPayProgress,
+    updatedAt: new Date()
+  })
+
+  return nextInterimPayProgress
 }
 
 const getLeaderPayAmtSum = async (
@@ -1563,9 +1587,15 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         .select('id', 'category', 'name')
         .orderBy('createdAt', 'desc')
 
+      const initialAmts = await calculatePaymentRequestAmounts(
+        projectDb,
+        created.measurement.id
+      )
+
       await upsertMonthlyPaymentDetailsFactory({ db: projectDb })(
         created.measurement.id,
         {
+          interimPayProgress: yuanToWan(initialAmts.leaderPayAmt),
           extraPayItems: prepaymentItemsSnapshot.map((it: any) => ({
             prepaymentItemId: it.id,
             category: it.category,
@@ -1974,6 +2004,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         }
 
         await clearStalePaymentRequestAmounts(trx, id, ALL_PAYMENT_REQUEST_ROLES)
+        await syncInterimPayProgress(trx, id)
       })
 
       return res.status(200).json({ success: true })
@@ -2147,6 +2178,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
 
         await updateMonthlyMeasurementItemsBatchFactory({ db: trx })(id, itemsToUpdate)
         await clearStalePaymentRequestAmounts(trx, id, ALL_PAYMENT_REQUEST_ROLES)
+        await syncInterimPayProgress(trx, id)
       })
 
       return res.status(200).json({ success: true })
@@ -2436,10 +2468,24 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         })
       }
 
+      const calculatedAmts = await calculatePaymentRequestAmounts(projectDb, id)
+      const calculatedInterimPayProgress = yuanToWan(calculatedAmts.leaderPayAmt)
+
       return res.status(200).json(
         details
           ? {
               ...details,
+              interimPayProgress:
+                details.interimPayProgress === null ||
+                details.interimPayProgress === undefined
+                  ? calculatedInterimPayProgress
+                  : roundWan6(details.interimPayProgress),
+              migrantWorkerSalary:
+                details.migrantWorkerSalary === null ||
+                details.migrantWorkerSalary === undefined
+                  ? 0
+                  : roundWan6(details.migrantWorkerSalary),
+              calculatedInterimPayProgress,
               paymentAttachments,
               extraPayItems: Array.isArray(details.extraPayItems)
                 ? details.extraPayItems.map((item: any) => {
@@ -2460,7 +2506,8 @@ export const qualityAcceptanceRouterFactory = (): Router => {
               measurementId: id,
               paymentAttachments: [],
               extraPayItems: [],
-              interimPayProgress: 0,
+              interimPayProgress: calculatedInterimPayProgress,
+              calculatedInterimPayProgress,
               migrantWorkerSalary: 0,
               interimRemark: '',
               contractorSign: '',
@@ -2480,6 +2527,9 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       const userId = req.context.userId!
       const projectDb = await getProjectDbClient({ projectId })
       const body = req.body || {}
+      const existingDetails = await getMonthlyPaymentDetailsFactory({ db: projectDb })(
+        id
+      )
 
       const fieldsToSave: any = {}
       let extraPayUpdatedRole: PaymentRequestAmountRole | null = null
@@ -2492,7 +2542,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
 
       if ('extraPayItems' in body && Array.isArray(body.extraPayItems)) {
         const patches = body.extraPayItems as any[]
-        const existing = await getMonthlyPaymentDetailsFactory({ db: projectDb })(id)
+        const existing = existingDetails
         const existingItems = Array.isArray(existing?.extraPayItems)
           ? existing!.extraPayItems
           : []
@@ -2603,7 +2653,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       for (const field of amountFields) {
         if (field in body) {
           hasAmountField = true
-          fieldsToSave[field] = body[field]
+          fieldsToSave[field] = roundWan6(body[field])
         }
       }
       if (hasAmountField) {
@@ -2628,7 +2678,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         fieldsToSave.interimSignDate = new Date()
       }
 
-      const updated = await upsertMonthlyPaymentDetailsFactory({ db: projectDb })(
+      let updated = await upsertMonthlyPaymentDetailsFactory({ db: projectDb })(
         id,
         fieldsToSave
       )
@@ -2646,7 +2696,24 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         const affected =
           affectedRolesMap[extraPayUpdatedRole as keyof typeof affectedRolesMap] || []
         await clearStalePaymentRequestAmounts(projectDb, id, affected)
+
+        const isManualInterimOverride =
+          'interimPayProgress' in body &&
+          roundWan6(body.interimPayProgress) !==
+            roundWan6(existingDetails?.interimPayProgress ?? 0)
+        if (!isManualInterimOverride) {
+          const syncedInterimPayProgress = await syncInterimPayProgress(projectDb, id)
+          if (updated) {
+            updated = {
+              ...updated,
+              interimPayProgress: syncedInterimPayProgress
+            }
+          }
+        }
       }
+
+      const latestAmts = await calculatePaymentRequestAmounts(projectDb, id)
+      const calculatedInterimPayProgress = yuanToWan(latestAmts.leaderPayAmt)
 
       let paymentAttachments: Array<{ blobId: string; name: string }> = []
       if (
@@ -2669,6 +2736,17 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         updated
           ? {
               ...updated,
+              interimPayProgress:
+                updated.interimPayProgress === null ||
+                updated.interimPayProgress === undefined
+                  ? calculatedInterimPayProgress
+                  : roundWan6(updated.interimPayProgress),
+              migrantWorkerSalary:
+                updated.migrantWorkerSalary === null ||
+                updated.migrantWorkerSalary === undefined
+                  ? 0
+                  : roundWan6(updated.migrantWorkerSalary),
+              calculatedInterimPayProgress,
               paymentAttachments,
               extraPayItems: Array.isArray(updated.extraPayItems)
                 ? updated.extraPayItems
@@ -3357,6 +3435,9 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           id,
           Array.from(affectedPaymentRoles)
         )
+        if (affectedPaymentRoles.has('leader')) {
+          await syncInterimPayProgress(projectDb, id)
+        }
       }
 
       // 更新主表更新时间
@@ -3472,6 +3553,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         })
 
         await clearStalePaymentRequestAmounts(trx, id, ALL_PAYMENT_REQUEST_ROLES)
+        await syncInterimPayProgress(trx, id)
 
         // 更新主表更新时间以触发详情刷新
         await trx('monthly_measurements')
