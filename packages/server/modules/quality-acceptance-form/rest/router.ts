@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unused-vars, no-restricted-imports, camelcase */
-import { Router, type RequestHandler } from 'express'
+import { Router, json, type RequestHandler } from 'express'
 import type { Request, Response } from 'express'
 import {
   compressComponentCodeRanges,
@@ -23,9 +23,13 @@ import { db } from '@/db/knex'
 import { getStreamFactory } from '@/modules/core/repositories/streams'
 import { getProjectDbClient } from '@/modules/multiregion/utils/dbSelector'
 import { recalculateProjectCostSummaryFactory } from '@/modules/project-statistics/services/projectCostSummaries'
+import { getBoqItemFactory } from '@/modules/bop-item/repositories/boq'
 import {
+  createQualityAcceptanceFormEntryFactory,
   importQualityAcceptanceFormsFactory,
-  normalizeBIM
+  normalizeAttachments,
+  normalizeBIM,
+  QUALITY_ACCEPTANCE_FORM_TABLE
 } from '@/modules/quality-acceptance-form/services/qualityAcceptanceForms'
 import {
   normalizeSectionIds,
@@ -33,9 +37,18 @@ import {
 } from '@/modules/quality-acceptance-form/services/safetyMeasureSync'
 import {
   getQualityAcceptanceFormsFactory,
+  getQualityAcceptanceFormByIdFactory,
   countQualityAcceptanceFormsFactory,
+  deleteQualityAcceptanceFormFactory,
+  updateQualityAcceptanceFormFactory,
   normalizeQualityAcceptanceFormsSort
 } from '@/modules/quality-acceptance-form/repositories/qualityAcceptanceForms'
+import {
+  canDeleteQualityAcceptanceForm,
+  canEditQualityAcceptanceForm,
+  canSubmitQualityAcceptanceForm,
+  resolveQualityAcceptanceReviewStatus
+} from '@/modules/quality-acceptance-form/helpers/formLock'
 import { getBlobsFactory } from '@/modules/blobstorage/repositories'
 import { authMiddlewareCreator } from '@/modules/shared/middleware'
 import { streamReadPermissionsPipelineFactory } from '@/modules/shared/authz'
@@ -43,6 +56,7 @@ import { createBusboy } from '@/modules/blobstorage/rest/busboy'
 import {
   BadRequestError,
   ForbiddenError,
+  NotFoundError,
   UnauthorizedError
 } from '@/modules/shared/errors'
 import { adminOverrideEnabled } from '@/modules/shared/helpers/envHelper'
@@ -88,13 +102,18 @@ import {
 
 import { updateApprovalFlowStatusFactory } from '@/modules/flow/services/approvalFlows'
 import {
+  ApprovalFlowActionType,
   ApprovalFlowInstanceStatus,
   getActiveApprovalFlowByCategoryFactory
 } from '@/modules/flow/repositories/approvalFlows'
+import { isAssignedApprover } from '@/modules/flow/helpers/approverIdentity'
 import {
+  approveApprovalInstanceFactory,
   resubmitApprovalBindingFactory,
+  returnApprovalInstanceToStartFactory,
   submitApprovalBindingFactory
 } from '@/modules/flow/services/approvalBindings'
+import { scheduleApprovalFlowTodoSync } from '@/modules/unified-work-sync/services/approvalFlowTodoSync'
 import {
   ApprovalFlowSubscriptions,
   publish
@@ -594,17 +613,713 @@ export const qualityAcceptanceRouterFactory = (): Router => {
     }
   )
 
+  const normalizeQualityAcceptanceOptionalString = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null
+    const trimmed = value.trim()
+    return trimmed.length ? trimmed : null
+  }
+
+  const normalizeQualityAcceptanceOptionalDateValue = (
+    value: unknown
+  ): string | null => {
+    if (value === null || value === undefined || value === '') return null
+    if (typeof value === 'number') {
+      return Number.isFinite(value) ? String(value) : null
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim()
+      return trimmed.length ? trimmed : null
+    }
+    return null
+  }
+
+  const handleQualityAcceptanceRouteError = (
+    req: Request,
+    res: Response,
+    err: unknown,
+    logLabel: string
+  ) => {
+    if (err instanceof UnauthorizedError) {
+      return res.status(401).json({ error: err.message })
+    }
+    if (err instanceof ForbiddenError) {
+      return res.status(403).json({ error: err.message })
+    }
+    if (err instanceof NotFoundError) {
+      return res.status(404).json({ error: err.message })
+    }
+    if (err instanceof BadRequestError) {
+      return res.status(400).json({ error: err.message })
+    }
+    req.log.error(ensureError(err), logLabel)
+    return res.status(400).json({ error: getErrorMessage(err) })
+  }
+
+  const loadQualityAcceptanceApprovalState = async (
+    formId: string,
+    formReviewStatus?: string | null
+  ) => {
+    const binding = await db('approval_flow_bindings')
+      .where('subjectKey', `${QUALITY_ACCEPTANCE_FORM_TABLE}:${formId}`)
+      .first()
+    return {
+      binding: binding || null,
+      reviewStatus: resolveQualityAcceptanceReviewStatus({
+        bindingStatus: binding?.status || null,
+        reviewStatus: formReviewStatus
+      }),
+      lastSubmittedBy: binding?.lastSubmittedBy ? String(binding.lastSubmittedBy) : null
+    }
+  }
+
+  const validateQualityAcceptanceSubmitFields = (data: {
+    boqItemId?: unknown
+    inspectionLotNumber?: unknown
+    acceptancePart?: unknown
+    actualFinishDate?: unknown
+    workVolume?: unknown
+    unit?: unknown
+  }) => {
+    const missing: string[] = []
+    if (!normalizeQualityAcceptanceOptionalString(data.boqItemId)) {
+      missing.push('清单项')
+    }
+    if (!normalizeQualityAcceptanceOptionalString(data.inspectionLotNumber)) {
+      missing.push('检验批编号')
+    }
+    if (!normalizeQualityAcceptanceOptionalString(data.acceptancePart)) {
+      missing.push('区域部位')
+    }
+    if (!normalizeQualityAcceptanceOptionalDateValue(data.actualFinishDate)) {
+      missing.push('验收日期')
+    }
+    const rawVolume = data.workVolume
+    const numericVolume =
+      rawVolume === null || rawVolume === undefined || String(rawVolume).trim() === ''
+        ? NaN
+        : Number(rawVolume)
+    if (!Number.isFinite(numericVolume)) {
+      missing.push('工程量')
+    }
+    if (!normalizeQualityAcceptanceOptionalString(data.unit)) {
+      missing.push('单位')
+    }
+    if (missing.length > 0) {
+      throw new BadRequestError(`提交审核前请填写必填项：${missing.join('、')}`)
+    }
+  }
+
+  const QUALITY_ACCEPTANCE_EDITABLE_FIELDS = [
+    'name',
+    'boqItemId',
+    'code',
+    'inspectionLotNumber',
+    'acceptancePart',
+    'acceptanceContent',
+    'actualStartDate',
+    'actualFinishDate',
+    'inspector',
+    'attachments',
+    'processAttachments',
+    'workVolume',
+    'unit',
+    'BIM',
+    'BIMelement',
+    'timeZone'
+  ] as const
+
+  const buildQualityAcceptanceUpdatePayload = async (params: {
+    body: Record<string, unknown>
+    projectId: string
+    projectDb: Knex
+  }) => {
+    const { body, projectId, projectDb } = params
+    const payload: Record<string, any> = {}
+
+    if (body.name !== undefined) {
+      payload.name = normalizeQualityAcceptanceOptionalString(body.name)
+    }
+    if (body.boqItemId !== undefined) {
+      const nextBoqItemId = normalizeQualityAcceptanceOptionalString(body.boqItemId)
+      if (nextBoqItemId) {
+        const boqItem = await getBoqItemFactory({ db: projectDb })({
+          projectId,
+          id: nextBoqItemId
+        })
+        if (!boqItem) {
+          throw new BadRequestError(
+            `清单项（${nextBoqItemId}）在当前项目中不存在，请刷新页面后重试`
+          )
+        }
+      }
+      payload.boqItemId = nextBoqItemId
+    }
+    if (body.code !== undefined) {
+      payload.code = normalizeQualityAcceptanceOptionalString(body.code)
+    }
+    if (body.inspectionLotNumber !== undefined) {
+      payload.inspectionLotNumber = normalizeQualityAcceptanceOptionalString(
+        body.inspectionLotNumber
+      )
+    }
+    if (body.acceptancePart !== undefined) {
+      payload.acceptancePart = normalizeQualityAcceptanceOptionalString(
+        body.acceptancePart
+      )
+    }
+    if (body.acceptanceContent !== undefined) {
+      payload.acceptanceContent = normalizeQualityAcceptanceOptionalString(
+        body.acceptanceContent
+      )
+    }
+    if (body.actualStartDate !== undefined) {
+      payload.actualStartDate = normalizeQualityAcceptanceOptionalDateValue(
+        body.actualStartDate
+      )
+    }
+    if (body.actualFinishDate !== undefined) {
+      payload.actualFinishDate = normalizeQualityAcceptanceOptionalDateValue(
+        body.actualFinishDate
+      )
+    }
+    if (body.inspector !== undefined) {
+      payload.inspector = normalizeQualityAcceptanceOptionalString(body.inspector)
+    }
+    if (body.attachments !== undefined) {
+      payload.attachments = normalizeAttachments(
+        body.attachments as string[] | null | undefined
+      )
+    }
+    if (body.processAttachments !== undefined) {
+      payload.processAttachments = normalizeAttachments(
+        body.processAttachments as string[] | null | undefined
+      )
+    }
+    if (body.workVolume !== undefined) {
+      if (
+        body.workVolume === null ||
+        body.workVolume === '' ||
+        body.workVolume === undefined
+      ) {
+        payload.workVolume = null
+      } else {
+        const parsed = Number(body.workVolume)
+        if (!Number.isFinite(parsed)) {
+          throw new BadRequestError('工程量必须是有效数字')
+        }
+        payload.workVolume = parsed
+      }
+    }
+    if (body.unit !== undefined) {
+      payload.unit = normalizeQualityAcceptanceOptionalString(body.unit)
+    }
+    if (body.BIM !== undefined || body.BIMelement !== undefined) {
+      payload.BIM = normalizeBIM(
+        (body.BIM as any) ?? null,
+        (body.BIMelement as string[] | null | undefined) ?? null
+      )
+    }
+    if (body.timeZone !== undefined) {
+      payload.timeZone = normalizeQualityAcceptanceOptionalString(body.timeZone)
+    }
+
+    return payload
+  }
+
+  const enrichQualityAcceptanceFormsWithApproval = async (params: {
+    forms: any[]
+    projectId: string
+    projectDb: Knex
+    userId: string
+    isAdmin: boolean
+    includeHistory?: boolean
+  }) => {
+    const {
+      forms,
+      projectId,
+      projectDb,
+      userId,
+      isAdmin,
+      includeHistory = false
+    } = params
+    if (!forms.length) return []
+
+    const formIds = forms.map((item) => String(item.id))
+    const subjectKeys = formIds.map((id) => `${QUALITY_ACCEPTANCE_FORM_TABLE}:${id}`)
+
+    const bindings = await db('approval_flow_bindings').whereIn(
+      'subjectKey',
+      subjectKeys
+    )
+    const bindingByFormId = new Map<string, any>()
+    const bindingIds: string[] = []
+    for (const b of bindings) {
+      const sid = String(b.subjectId || '').trim()
+      if (sid) bindingByFormId.set(sid, b)
+      if (b.id) bindingIds.push(String(b.id))
+    }
+
+    const fallbackInstanceIds = new Set<string>()
+    for (const item of forms) {
+      const b = bindingByFormId.get(String(item.id))
+      const fid = b?.currentInstanceId || item.flowInstanceId
+      if (fid) fallbackInstanceIds.add(String(fid))
+    }
+
+    let instances: any[] = []
+    if (includeHistory) {
+      if (bindingIds.length > 0 || fallbackInstanceIds.size > 0) {
+        instances = await db('approval_flow_instances')
+          .where((qb) => {
+            if (bindingIds.length > 0) {
+              qb.whereIn('bindingId', bindingIds)
+            }
+            if (fallbackInstanceIds.size > 0) {
+              qb.orWhereIn('id', Array.from(fallbackInstanceIds))
+            }
+          })
+          .orderBy('roundNo', 'asc')
+          .orderBy('createdAt', 'asc')
+      }
+    } else if (fallbackInstanceIds.size > 0) {
+      instances = await db('approval_flow_instances').whereIn(
+        'id',
+        Array.from(fallbackInstanceIds)
+      )
+    }
+
+    const instanceById = new Map<string, any>()
+    const instancesByBindingId = new Map<string, any[]>()
+    for (const inst of instances) {
+      const iid = String(inst.id)
+      instanceById.set(iid, inst)
+      if (inst.bindingId) {
+        const bid = String(inst.bindingId)
+        const list = instancesByBindingId.get(bid) || []
+        list.push(inst)
+        instancesByBindingId.set(bid, list)
+      }
+    }
+
+    const allInstanceIds = instances.map((inst) => String(inst.id))
+    const [stepsRows, actionsRows] =
+      allInstanceIds.length > 0
+        ? await Promise.all([
+            db('approval_flow_instance_steps')
+              .whereIn('instanceId', allInstanceIds)
+              .orderBy('stepIndex', 'asc'),
+            db('approval_flow_actions')
+              .whereIn('instanceId', allInstanceIds)
+              .orderBy('createdAt', 'asc')
+              .orderBy('id', 'asc')
+          ])
+        : [[], []]
+
+    const stepsByInstanceId = new Map<string, any[]>()
+    const stepNameById = new Map<string, string>()
+    for (const step of stepsRows) {
+      const iid = String(step.instanceId)
+      const list = stepsByInstanceId.get(iid) || []
+      list.push(step)
+      stepsByInstanceId.set(iid, list)
+      if (step.id) stepNameById.set(String(step.id), String(step.name || ''))
+    }
+
+    const actionsByInstanceId = new Map<string, any[]>()
+    for (const act of actionsRows) {
+      const iid = String(act.instanceId)
+      const list = actionsByInstanceId.get(iid) || []
+      list.push(act)
+      actionsByInstanceId.set(iid, list)
+    }
+
+    const userIdSet = new Set<string>()
+    if (userId) userIdSet.add(userId)
+    for (const item of forms) {
+      if (item.inspector) userIdSet.add(String(item.inspector))
+      if (item.creator) userIdSet.add(String(item.creator))
+    }
+    for (const b of bindings) {
+      if (b.lastSubmittedBy) userIdSet.add(String(b.lastSubmittedBy))
+    }
+    for (const inst of instances) {
+      if (inst.createdBy && inst.createdBy !== 'system') {
+        userIdSet.add(String(inst.createdBy))
+      }
+    }
+    for (const step of stepsRows) {
+      if (Array.isArray(step.approverIds)) {
+        step.approverIds.forEach((uid: string) => {
+          if (uid) userIdSet.add(String(uid))
+        })
+      }
+      if (Array.isArray(step.approvedByIds)) {
+        step.approvedByIds.forEach((uid: string) => {
+          if (uid) userIdSet.add(String(uid))
+        })
+      }
+    }
+    for (const act of actionsRows) {
+      if (act.actorId && act.actorId !== 'system') {
+        userIdSet.add(String(act.actorId))
+      }
+    }
+
+    const userIds = Array.from(userIdSet)
+    const users =
+      userIds.length > 0
+        ? await db('users').whereIn('id', userIds).select('id', 'name', 'email')
+        : []
+    const userMap = new Map<string, { id: string; name: string; email: string | null }>(
+      users.map((u: any) => [
+        String(u.id),
+        {
+          id: String(u.id),
+          name: String(u.name || u.id),
+          email: u.email ? String(u.email).trim().toLowerCase() : null
+        }
+      ])
+    )
+
+    const allBlobIds = Array.from(
+      new Set(
+        forms
+          .flatMap((item: any) => [
+            ...(item.attachments || []),
+            ...(item.processAttachments || [])
+          ])
+          .filter(Boolean)
+      )
+    )
+    const blobs =
+      allBlobIds.length > 0
+        ? await getBlobsFactory({ db: projectDb })({
+            blobIds: allBlobIds,
+            streamId: projectId
+          })
+        : []
+    const blobMap = new Map<string, any>(blobs.map((b: any) => [b.id, b]))
+    const mapBlobIds = (blobIds: string[] | null | undefined) =>
+      (blobIds || []).map((bid: string) => blobMap.get(bid)).filter(Boolean)
+
+    const currentUserProfile = userMap.get(userId)
+
+    return forms.map((item: any) => {
+      const formId = String(item.id)
+      const binding = bindingByFormId.get(formId) || null
+      const reviewStatus = resolveQualityAcceptanceReviewStatus({
+        bindingStatus: binding?.status || null,
+        reviewStatus: item.reviewStatus
+      })
+      const flowInstanceId = binding?.currentInstanceId || item.flowInstanceId || null
+      const bindingId = binding?.id ? String(binding.id) : null
+      const creatorId = item.creator ? String(item.creator) : null
+      const lastSubmittedBy = binding?.lastSubmittedBy
+        ? String(binding.lastSubmittedBy)
+        : null
+
+      const currentInstance = flowInstanceId
+        ? instanceById.get(String(flowInstanceId)) || null
+        : null
+      const currentStepsRaw = flowInstanceId
+        ? stepsByInstanceId.get(String(flowInstanceId)) || []
+        : []
+      const pendingStep =
+        currentStepsRaw.find((step: any) => step.status === 'PENDING') || null
+
+      let currentStepName: string | null = null
+      if (reviewStatus === 'PENDING') {
+        currentStepName = pendingStep?.name ? String(pendingStep.name) : null
+      } else if (reviewStatus === 'RETURNED') {
+        currentStepName = '开始节点（已回退）'
+      }
+
+      let currentHandlers: Array<{ id: string; name: string }> = []
+      if (reviewStatus === 'PENDING' && pendingStep) {
+        const approvedSet = new Set(
+          Array.isArray(pendingStep.approvedByIds)
+            ? pendingStep.approvedByIds.map(String)
+            : []
+        )
+        const remainingIds = (
+          Array.isArray(pendingStep.approverIds) ? pendingStep.approverIds : []
+        )
+          .map(String)
+          .filter((uid: string) => Boolean(uid) && !approvedSet.has(uid))
+        currentHandlers = remainingIds.map((uid: string) => ({
+          id: uid,
+          name: userMap.get(uid)?.name || uid
+        }))
+      } else if (reviewStatus === 'RETURNED') {
+        const handlerId = currentInstance?.createdBy || creatorId
+        if (handlerId) {
+          const hid = String(handlerId)
+          currentHandlers = [{ id: hid, name: userMap.get(hid)?.name || hid }]
+        }
+      }
+      const currentHandlerNames = currentHandlers.map((h) => h.name)
+
+      const formInstances =
+        includeHistory && bindingId
+          ? instancesByBindingId.get(bindingId) ||
+            (currentInstance ? [currentInstance] : [])
+          : currentInstance
+          ? [currentInstance]
+          : []
+      const formInstanceList =
+        currentInstance &&
+        !formInstances.some((inst) => String(inst.id) === String(currentInstance.id))
+          ? [...formInstances, currentInstance]
+          : formInstances
+
+      const formActionsRaw = formInstanceList
+        .flatMap((inst) => actionsByInstanceId.get(String(inst.id)) || [])
+        .sort((a, b) => {
+          const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0
+          const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0
+          if (ta !== tb) return ta - tb
+          return String(a.id).localeCompare(String(b.id))
+        })
+
+      let lastReturnComment: string | null = null
+      for (let i = formActionsRaw.length - 1; i >= 0; i--) {
+        const act = formActionsRaw[i]
+        if (
+          act.action === ApprovalFlowActionType.ReturnedToStart ||
+          act.action === ApprovalFlowActionType.Rejected
+        ) {
+          lastReturnComment = act.comment ? String(act.comment) : null
+          break
+        }
+      }
+
+      const canEdit = canEditQualityAcceptanceForm({
+        reviewStatus,
+        creatorId,
+        lastSubmittedBy,
+        occupiedMeasurementId: item.occupiedMeasurementId,
+        userId,
+        isAdmin
+      })
+      const canManageAttachments = canEdit
+      const canSubmit = canSubmitQualityAcceptanceForm({
+        reviewStatus,
+        creatorId,
+        lastSubmittedBy,
+        userId,
+        isAdmin
+      })
+      const canApprove =
+        reviewStatus === 'PENDING' &&
+        Boolean(pendingStep) &&
+        (isAdmin ||
+          isAssignedApprover(
+            (Array.isArray(pendingStep.approverIds) ? pendingStep.approverIds : []).map(
+              String
+            ),
+            userId,
+            currentUserProfile?.email || null,
+            currentUserProfile?.name || null
+          ))
+      const canDelete = canDeleteQualityAcceptanceForm({
+        reviewStatus,
+        creatorId,
+        lastSubmittedBy,
+        occupiedMeasurementId: item.occupiedMeasurementId,
+        approveStatus: item.approveStatus,
+        userId,
+        isAdmin
+      })
+
+      const inspectorUser = item.inspector ? userMap.get(String(item.inspector)) : null
+      const creatorUser = item.creator ? userMap.get(String(item.creator)) : null
+
+      const base = {
+        ...item,
+        projectId: item.project_id,
+        inspector: inspectorUser
+          ? { id: inspectorUser.id, name: inspectorUser.name }
+          : null,
+        creator: creatorUser ? { id: creatorUser.id, name: creatorUser.name } : null,
+        creatorId,
+        attachments: mapBlobIds(item.attachments),
+        processAttachments: mapBlobIds(item.processAttachments),
+        BIM: normalizeBIM(item.BIM, item.BIMelement),
+        reviewStatus,
+        flowInstanceId,
+        bindingId,
+        currentStepName,
+        currentHandlers,
+        currentHandlerNames,
+        lastReturnComment,
+        canEdit,
+        canManageAttachments,
+        canSubmit,
+        canApprove,
+        canDelete,
+        isAdmin
+      }
+
+      if (!includeHistory) {
+        return base
+      }
+
+      const mapSimpleUser = (uid: string) => {
+        const u = userMap.get(uid)
+        return { id: uid, name: u?.name || uid }
+      }
+
+      const steps = currentStepsRaw.map((step: any) => {
+        const approverIds = Array.isArray(step.approverIds)
+          ? step.approverIds.map(String)
+          : []
+        const approvedByIds = Array.isArray(step.approvedByIds)
+          ? step.approvedByIds.map(String)
+          : []
+        const approvers = approverIds.map(mapSimpleUser)
+        const approvedBy = approvedByIds.map(mapSimpleUser)
+        return {
+          id: String(step.id),
+          instanceId: String(step.instanceId),
+          stepIndex: Number(step.stepIndex ?? 0),
+          name: String(step.name || ''),
+          status: String(step.status || 'WAITING'),
+          approverIds,
+          approvers,
+          approverNames: approvers.map((u: { id: string; name: string }) => u.name),
+          approvedByIds,
+          approvedBy,
+          approvedByNames: approvedBy.map((u: { id: string; name: string }) => u.name),
+          requiredApprovals: Number(step.requiredApprovals ?? 1),
+          startedAt: step.startedAt ? new Date(step.startedAt).toISOString() : null,
+          dueAt: step.dueAt ? new Date(step.dueAt).toISOString() : null,
+          completedAt: step.completedAt
+            ? new Date(step.completedAt).toISOString()
+            : null
+        }
+      })
+
+      const actions = formActionsRaw.map((act: any) => {
+        const actorId = act.actorId ? String(act.actorId) : ''
+        const actor = actorId && actorId !== 'system' ? userMap.get(actorId) : null
+        const stepId = act.stepId ? String(act.stepId) : null
+        const inst = instanceById.get(String(act.instanceId))
+        return {
+          id: String(act.id),
+          instanceId: String(act.instanceId),
+          roundNo: inst?.roundNo ?? null,
+          stepId,
+          stepName: stepId ? stepNameById.get(stepId) || null : null,
+          action: String(act.action || ''),
+          actorId,
+          actorName: actor ? actor.name : actorId || '系统',
+          actor: actor ? { id: actor.id, name: actor.name } : null,
+          fromStatus: act.fromStatus ? String(act.fromStatus) : null,
+          toStatus: act.toStatus ? String(act.toStatus) : null,
+          comment: act.comment ? String(act.comment) : null,
+          metadata: act.metadata || null,
+          createdAt: act.createdAt ? new Date(act.createdAt).toISOString() : ''
+        }
+      })
+
+      return {
+        ...base,
+        steps,
+        actions
+      }
+    })
+  }
+
+  const submitQualityAcceptanceFormWorkflow = async (params: {
+    form: any
+    projectId: string
+    projectDb: Knex
+    userId: string
+    isAdmin: boolean
+    comment?: string | null
+  }) => {
+    const { form, projectId, projectDb, userId, isAdmin } = params
+    validateQualityAcceptanceSubmitFields(form)
+
+    const { binding, reviewStatus } = await loadQualityAcceptanceApprovalState(
+      form.id,
+      form.reviewStatus
+    )
+    const formTitle =
+      normalizeQualityAcceptanceOptionalString(form.name) ||
+      normalizeQualityAcceptanceOptionalString(form.acceptancePart) ||
+      normalizeQualityAcceptanceOptionalString(form.inspectionLotNumber) ||
+      '质量验收单'
+
+    const formData = {
+      formTable: QUALITY_ACCEPTANCE_FORM_TABLE,
+      formId: form.id,
+      projectId,
+      title: formTitle
+    }
+
+    let bindingResult
+    if (reviewStatus === 'RETURNED' && binding) {
+      type ResubmitParams = Parameters<
+        ReturnType<typeof resubmitApprovalBindingFactory>
+      >[0] & { forceByAdmin?: boolean }
+      bindingResult = await resubmitApprovalBindingFactory({ db })({
+        bindingId: binding.id,
+        formData,
+        comment: params.comment || '重新送审',
+        actorUserId: userId,
+        forceByAdmin: isAdmin
+      } as ResubmitParams)
+    } else {
+      const activeDef = await getActiveApprovalFlowByCategoryFactory({ db })({
+        projectId,
+        category: 'QUALITY_ACCEPTANCE'
+      })
+      if (!activeDef) {
+        throw new BadRequestError(
+          '未找到启用的质量验收审批流程，请先前往「项目设置 -> 审批流程 -> 质量验收」创建并启用。'
+        )
+      }
+      bindingResult = await submitApprovalBindingFactory({ db })({
+        projectId,
+        subjectType: 'FORM_RECORD',
+        subjectId: form.id,
+        subjectTable: QUALITY_ACCEPTANCE_FORM_TABLE,
+        definitionId: activeDef.id,
+        formData,
+        comment: params.comment || '送审',
+        actorUserId: userId
+      })
+    }
+
+    await updateQualityAcceptanceFormFactory({ db: projectDb })(form.id, {
+      reviewStatus: 'PENDING',
+      flowInstanceId: bindingResult.currentInstanceId
+    })
+    await publishApprovalFlowTodoCountUpdated()
+
+    return bindingResult.currentInstanceId
+  }
+
   // 1.1 查询质量验收单列表接口 (REST API, 避开 GraphQL 缓存)
   app.get(
     '/api/v1/projects/:projectId/quality-acceptance/forms',
     authMiddlewareCreator(streamReadPermissionsPipelineFactory({ getStream })),
     async (req: Request, res: Response) => {
+      const userId = req.context.userId
+      if (!userId) {
+        throw new UnauthorizedError('User not authenticated.')
+      }
+
       const { projectId } = req.params
       const search = req.query.search ? String(req.query.search).trim() : null
       const cursor = req.query.cursor ? String(req.query.cursor).trim() : null
       const limit = req.query.limit ? Number(req.query.limit) : 25
       const approveStatus = req.query.approveStatus
         ? String(req.query.approveStatus).trim()
+        : null
+      const reviewStatus = req.query.reviewStatus
+        ? String(req.query.reviewStatus).trim()
         : null
       const { sortBy, sortOrder } = normalizeQualityAcceptanceFormsSort({
         sortBy: req.query.sortBy ? String(req.query.sortBy).trim() : null,
@@ -613,7 +1328,6 @@ export const qualityAcceptanceRouterFactory = (): Router => {
 
       const projectDb = await getProjectDbClient({ projectId })
 
-      // 1. 批量查询基础 items 和总数
       const [formsData, totalCount] = await Promise.all([
         getQualityAcceptanceFormsFactory({ db: projectDb })({
           projectId,
@@ -622,62 +1336,24 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           limit,
           sortBy,
           sortOrder,
-          approveStatus
+          approveStatus,
+          reviewStatus
         }),
         countQualityAcceptanceFormsFactory({ db: projectDb })({
           projectId,
           search,
-          approveStatus
+          approveStatus,
+          reviewStatus
         })
       ])
 
-      const items = formsData.items
-
-      // 2. 批量加载用户信息 (inspector & creator)
-      const userIds = Array.from(
-        new Set(
-          items.flatMap((item: any) => [item.inspector, item.creator]).filter(Boolean)
-        )
-      )
-      let users: any[] = []
-      if (userIds.length > 0) {
-        users = await db('users').whereIn('id', userIds).select('id', 'name')
-      }
-      const userMap = new Map<string, any>(users.map((u: any) => [u.id, u]))
-
-      // 3. 批量加载附件信息 (附件 + 过程文件共用一次批量查询)
-      const allBlobIds = Array.from(
-        new Set(
-          items
-            .flatMap((item: any) => [
-              ...(item.attachments || []),
-              ...(item.processAttachments || [])
-            ])
-            .filter(Boolean)
-        )
-      )
-      let blobs: any[] = []
-      if (allBlobIds.length > 0) {
-        blobs = await getBlobsFactory({ db: projectDb })({
-          blobIds: allBlobIds,
-          streamId: projectId
-        })
-      }
-      const blobMap = new Map<string, any>(blobs.map((b: any) => [b.id, b]))
-      const mapBlobIds = (blobIds: string[] | null | undefined) =>
-        (blobIds || []).map((bid: string) => blobMap.get(bid)).filter(Boolean)
-
-      // 4. 拼装 payload
-      const payloadItems = items.map((item: any) => {
-        return {
-          ...item,
-          projectId: item.project_id,
-          inspector: userMap.get(item.inspector) || null,
-          creator: userMap.get(item.creator) || null,
-          attachments: mapBlobIds(item.attachments),
-          processAttachments: mapBlobIds(item.processAttachments),
-          BIM: normalizeBIM(item.BIM, item.BIMelement)
-        }
+      const payloadItems = await enrichQualityAcceptanceFormsWithApproval({
+        forms: formsData.items,
+        projectId,
+        projectDb,
+        userId,
+        isAdmin: isServerAdminRole(req),
+        includeHistory: false
       })
 
       return res.status(200).json({
@@ -725,7 +1401,8 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           '工程量',
           '单位',
           '月度验工',
-          '关联构件ID'
+          '关联构件ID',
+          '审核状态'
         ]
 
         let rows: any[] = []
@@ -744,6 +1421,13 @@ export const qualityAcceptanceRouterFactory = (): Router => {
             } else {
               q.andWhere('approveStatus', approveStatus)
             }
+          }
+
+          const reviewStatusRaw = req.query.reviewStatus
+            ? String(req.query.reviewStatus).trim().toUpperCase()
+            : ''
+          if (reviewStatusRaw) {
+            q.andWhere('reviewStatus', reviewStatusRaw)
           }
 
           const search = req.query.search as string | undefined
@@ -784,6 +1468,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
             const unit = item.unit || ''
             const approveStatusVal = getStatusText(item.approveStatus)
             const bimIdsStr = getBimIdsString(item.BIM)
+            const reviewStatusVal = getReviewStatusText(item.reviewStatus)
 
             return [
               id,
@@ -798,7 +1483,8 @@ export const qualityAcceptanceRouterFactory = (): Router => {
               Number.isNaN(workVolumeVal) ? '' : workVolumeVal,
               unit,
               approveStatusVal,
-              bimIdsStr
+              bimIdsStr,
+              reviewStatusVal
             ]
           })
         }
@@ -941,6 +1627,758 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       })
 
       req.pipe(busboy)
+    }
+  )
+
+  // 4. 查询质量验收单详情（含当前步骤链与跨轮次审批日志）
+  app.get(
+    '/api/v1/projects/:projectId/quality-acceptance/forms/:formId',
+    authMiddlewareCreator(streamReadPermissionsPipelineFactory({ getStream })),
+    async (req: Request, res: Response) => {
+      const userId = req.context.userId
+      if (!userId) {
+        throw new UnauthorizedError('User not authenticated.')
+      }
+
+      try {
+        const { projectId, formId } = req.params
+        const projectDb = await getProjectDbClient({ projectId })
+        const form = await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+          formId,
+          projectId
+        })
+        if (!form) {
+          return res.status(404).json({ error: '质量验收单不存在' })
+        }
+
+        const [enrichedDetail] = await enrichQualityAcceptanceFormsWithApproval({
+          forms: [form],
+          projectId,
+          projectDb,
+          userId,
+          isAdmin: isServerAdminRole(req),
+          includeHistory: true
+        })
+
+        return res.status(200).json({
+          record: enrichedDetail,
+          ...enrichedDetail
+        })
+      } catch (e) {
+        return handleQualityAcceptanceRouteError(
+          req,
+          res,
+          e,
+          'Quality acceptance detail error'
+        )
+      }
+    }
+  )
+
+  // 5. 创建质量验收单（支持草稿或保存并直接提审）
+  app.post(
+    '/api/v1/projects/:projectId/quality-acceptance/forms',
+    json({ limit: '10mb' }),
+    authMiddlewareCreator(streamReadPermissionsPipelineFactory({ getStream })),
+    async (req: Request, res: Response) => {
+      const userId = req.context.userId
+      if (!userId) {
+        throw new UnauthorizedError('User not authenticated.')
+      }
+
+      try {
+        const { projectId } = req.params
+        const project = await getStream({ streamId: projectId })
+        if (!project) {
+          return res.status(404).json({ error: 'Project not found.' })
+        }
+
+        const projectDb = await getProjectDbClient({ projectId })
+        const body = (req.body || {}) as Record<string, any>
+        const shouldSubmit = Boolean(body.submit)
+
+        if (shouldSubmit) {
+          const activeDef = await getActiveApprovalFlowByCategoryFactory({ db })({
+            projectId,
+            category: 'QUALITY_ACCEPTANCE'
+          })
+          if (!activeDef) {
+            return res.status(400).json({
+              error:
+                '未找到启用的质量验收审批流程，请先前往「项目设置 -> 审批流程 -> 质量验收」创建并启用。'
+            })
+          }
+
+          const boqItemId = normalizeQualityAcceptanceOptionalString(body.boqItemId)
+          const boqItem = boqItemId
+            ? await getBoqItemFactory({ db: projectDb })({ projectId, id: boqItemId })
+            : null
+          validateQualityAcceptanceSubmitFields({
+            boqItemId,
+            inspectionLotNumber: body.inspectionLotNumber,
+            acceptancePart: body.acceptancePart,
+            actualFinishDate: body.actualFinishDate,
+            workVolume: body.workVolume,
+            unit:
+              normalizeQualityAcceptanceOptionalString(body.unit) ??
+              boqItem?.unit ??
+              null
+          })
+        }
+
+        const created = await createQualityAcceptanceFormEntryFactory({
+          db,
+          projectDb
+        })({
+          input: {
+            projectId,
+            name: body.name ?? null,
+            boqItemId: body.boqItemId ?? null,
+            code: body.code ?? null,
+            inspectionLotNumber: body.inspectionLotNumber ?? null,
+            acceptancePart: body.acceptancePart ?? null,
+            acceptanceContent: body.acceptanceContent ?? null,
+            actualStartDate: body.actualStartDate ?? null,
+            actualFinishDate: body.actualFinishDate ?? null,
+            inspector: body.inspector ?? null,
+            attachments: body.attachments ?? null,
+            processAttachments: body.processAttachments ?? null,
+            workVolume:
+              body.workVolume === null ||
+              body.workVolume === undefined ||
+              body.workVolume === ''
+                ? null
+                : Number(body.workVolume),
+            unit: body.unit ?? null,
+            BIM: body.BIM ?? null,
+            BIMelement: body.BIMelement ?? null,
+            timeZone: body.timeZone ?? null
+          },
+          actorUserId: userId,
+          creator: userId
+        })
+
+        if (shouldSubmit) {
+          await submitQualityAcceptanceFormWorkflow({
+            form: created,
+            projectId,
+            projectDb,
+            userId,
+            isAdmin: isServerAdminRole(req),
+            comment:
+              normalizeQualityAcceptanceOptionalString(body.comment) ||
+              normalizeQualityAcceptanceOptionalString(body.remark) ||
+              '送审'
+          })
+        }
+
+        await recalculateProjectCostSummaryFactory({ db: projectDb })({ projectId })
+
+        const latest =
+          (await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+            formId: created.id,
+            projectId
+          })) || created
+
+        const [enriched] = await enrichQualityAcceptanceFormsWithApproval({
+          forms: [latest],
+          projectId,
+          projectDb,
+          userId,
+          isAdmin: isServerAdminRole(req),
+          includeHistory: true
+        })
+
+        return res.status(201).json({
+          success: true,
+          record: enriched,
+          ...enriched
+        })
+      } catch (e) {
+        return handleQualityAcceptanceRouteError(
+          req,
+          res,
+          e,
+          'Quality acceptance create error'
+        )
+      }
+    }
+  )
+
+  // 6. 更新质量验收单（保留原 approveStatus 与 reviewStatus）
+  app.put(
+    '/api/v1/projects/:projectId/quality-acceptance/forms/:formId',
+    json({ limit: '10mb' }),
+    authMiddlewareCreator(streamReadPermissionsPipelineFactory({ getStream })),
+    async (req: Request, res: Response) => {
+      const userId = req.context.userId
+      if (!userId) {
+        throw new UnauthorizedError('User not authenticated.')
+      }
+
+      try {
+        const { projectId, formId } = req.params
+        const projectDb = await getProjectDbClient({ projectId })
+        const existing = await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+          formId,
+          projectId
+        })
+        if (!existing) {
+          return res.status(404).json({ error: '质量验收单不存在' })
+        }
+
+        const isAdmin = isServerAdminRole(req)
+        const { reviewStatus, lastSubmittedBy } =
+          await loadQualityAcceptanceApprovalState(formId, existing.reviewStatus)
+
+        if (
+          !canEditQualityAcceptanceForm({
+            reviewStatus,
+            creatorId: existing.creator,
+            lastSubmittedBy,
+            occupiedMeasurementId: existing.occupiedMeasurementId,
+            userId,
+            isAdmin
+          })
+        ) {
+          return res.status(403).json({ error: '当前状态下无权编辑该质量验收单' })
+        }
+
+        const updatePayload = await buildQualityAcceptanceUpdatePayload({
+          body: (req.body || {}) as Record<string, unknown>,
+          projectId,
+          projectDb
+        })
+
+        const updated =
+          Object.keys(updatePayload).length > 0
+            ? await updateQualityAcceptanceFormFactory({ db: projectDb })(
+                formId,
+                updatePayload
+              )
+            : existing
+
+        await recalculateProjectCostSummaryFactory({ db: projectDb })({ projectId })
+
+        const [enriched] = await enrichQualityAcceptanceFormsWithApproval({
+          forms: [updated || existing],
+          projectId,
+          projectDb,
+          userId,
+          isAdmin,
+          includeHistory: true
+        })
+
+        return res.status(200).json({
+          success: true,
+          record: enriched,
+          ...enriched
+        })
+      } catch (e) {
+        return handleQualityAcceptanceRouteError(
+          req,
+          res,
+          e,
+          'Quality acceptance update error'
+        )
+      }
+    }
+  )
+
+  // 7. 更新质量验收单附件 / 过程文件
+  app.put(
+    '/api/v1/projects/:projectId/quality-acceptance/forms/:formId/attachments',
+    json({ limit: '10mb' }),
+    authMiddlewareCreator(streamReadPermissionsPipelineFactory({ getStream })),
+    async (req: Request, res: Response) => {
+      const userId = req.context.userId
+      if (!userId) {
+        throw new UnauthorizedError('User not authenticated.')
+      }
+
+      try {
+        const { projectId, formId } = req.params
+        const projectDb = await getProjectDbClient({ projectId })
+        const existing = await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+          formId,
+          projectId
+        })
+        if (!existing) {
+          return res.status(404).json({ error: '质量验收单不存在' })
+        }
+
+        const isAdmin = isServerAdminRole(req)
+        const { reviewStatus, lastSubmittedBy } =
+          await loadQualityAcceptanceApprovalState(formId, existing.reviewStatus)
+
+        if (
+          !canEditQualityAcceptanceForm({
+            reviewStatus,
+            creatorId: existing.creator,
+            lastSubmittedBy,
+            occupiedMeasurementId: existing.occupiedMeasurementId,
+            userId,
+            isAdmin
+          })
+        ) {
+          return res.status(403).json({ error: '当前状态下无权修改附件' })
+        }
+
+        const body = (req.body || {}) as Record<string, any>
+        const attachmentPayload: Record<string, any> = {}
+        if (body.attachments !== undefined) {
+          attachmentPayload.attachments = normalizeAttachments(body.attachments)
+        }
+        if (body.processAttachments !== undefined) {
+          attachmentPayload.processAttachments = normalizeAttachments(
+            body.processAttachments
+          )
+        }
+
+        const updated =
+          Object.keys(attachmentPayload).length > 0
+            ? await updateQualityAcceptanceFormFactory({ db: projectDb })(
+                formId,
+                attachmentPayload
+              )
+            : existing
+
+        const [enriched] = await enrichQualityAcceptanceFormsWithApproval({
+          forms: [updated || existing],
+          projectId,
+          projectDb,
+          userId,
+          isAdmin,
+          includeHistory: true
+        })
+
+        return res.status(200).json({
+          success: true,
+          record: enriched,
+          ...enriched
+        })
+      } catch (e) {
+        return handleQualityAcceptanceRouteError(
+          req,
+          res,
+          e,
+          'Quality acceptance attachments update error'
+        )
+      }
+    }
+  )
+
+  // 8. 删除质量验收单（清理未终结审批实例、数智南北待办与绑定）
+  app.delete(
+    '/api/v1/projects/:projectId/quality-acceptance/forms/:formId',
+    authMiddlewareCreator(streamReadPermissionsPipelineFactory({ getStream })),
+    async (req: Request, res: Response) => {
+      const userId = req.context.userId
+      if (!userId) {
+        throw new UnauthorizedError('User not authenticated.')
+      }
+
+      try {
+        const { projectId, formId } = req.params
+        const projectDb = await getProjectDbClient({ projectId })
+        const existing = await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+          formId,
+          projectId
+        })
+        if (!existing) {
+          return res.status(404).json({ error: '质量验收单不存在' })
+        }
+
+        const isAdmin = isServerAdminRole(req)
+        const { binding, reviewStatus, lastSubmittedBy } =
+          await loadQualityAcceptanceApprovalState(formId, existing.reviewStatus)
+
+        if (
+          !canDeleteQualityAcceptanceForm({
+            reviewStatus,
+            creatorId: existing.creator,
+            lastSubmittedBy,
+            occupiedMeasurementId: existing.occupiedMeasurementId,
+            approveStatus: existing.approveStatus,
+            userId,
+            isAdmin
+          })
+        ) {
+          return res.status(403).json({ error: '当前状态下无权删除该质量验收单' })
+        }
+
+        if (binding) {
+          const nonTerminalInstances = await db('approval_flow_instances')
+            .where('bindingId', binding.id)
+            .whereIn('status', [
+              ApprovalFlowInstanceStatus.Pending,
+              ApprovalFlowInstanceStatus.Returned
+            ])
+            .select('id')
+
+          if (nonTerminalInstances.length > 0) {
+            const instanceIds = nonTerminalInstances.map((inst: any) => String(inst.id))
+            await db('approval_flow_instances').whereIn('id', instanceIds).update({
+              status: ApprovalFlowInstanceStatus.Canceled,
+              updatedAt: new Date()
+            })
+            await db('approval_flow_instance_steps')
+              .whereIn('instanceId', instanceIds)
+              .whereIn('status', ['PENDING', 'WAITING'])
+              .update({
+                status: 'CANCELED',
+                completedAt: new Date()
+              })
+            for (const instanceId of instanceIds) {
+              scheduleApprovalFlowTodoSync({
+                instanceId,
+                reason: 'quality-acceptance-form-deleted'
+              })
+            }
+          }
+
+          await db('approval_flow_bindings').where('id', binding.id).delete()
+        }
+
+        await deleteQualityAcceptanceFormFactory({ db: projectDb })(formId)
+        await publishApprovalFlowTodoCountUpdated()
+        await recalculateProjectCostSummaryFactory({ db: projectDb })({ projectId })
+
+        return res.status(200).json({ success: true })
+      } catch (e) {
+        return handleQualityAcceptanceRouteError(
+          req,
+          res,
+          e,
+          'Quality acceptance delete error'
+        )
+      }
+    }
+  )
+
+  // 9. 提交/重新提交质量验收单审批
+  app.post(
+    '/api/v1/projects/:projectId/quality-acceptance/forms/:formId/submit',
+    json({ limit: '10mb' }),
+    authMiddlewareCreator(streamReadPermissionsPipelineFactory({ getStream })),
+    async (req: Request, res: Response) => {
+      const userId = req.context.userId
+      if (!userId) {
+        throw new UnauthorizedError('User not authenticated.')
+      }
+
+      try {
+        const { projectId, formId } = req.params
+        const projectDb = await getProjectDbClient({ projectId })
+        let existing = await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+          formId,
+          projectId
+        })
+        if (!existing) {
+          return res.status(404).json({ error: '质量验收单不存在' })
+        }
+
+        const isAdmin = isServerAdminRole(req)
+        const { reviewStatus, lastSubmittedBy } =
+          await loadQualityAcceptanceApprovalState(formId, existing.reviewStatus)
+
+        if (
+          !canSubmitQualityAcceptanceForm({
+            reviewStatus,
+            creatorId: existing.creator,
+            lastSubmittedBy,
+            userId,
+            isAdmin
+          })
+        ) {
+          return res.status(403).json({ error: '当前状态下无权提交审核' })
+        }
+
+        const body = (req.body || {}) as Record<string, unknown>
+        const hasEditableBodyFields = QUALITY_ACCEPTANCE_EDITABLE_FIELDS.some(
+          (key) => body[key] !== undefined
+        )
+        if (hasEditableBodyFields) {
+          if (
+            !canEditQualityAcceptanceForm({
+              reviewStatus,
+              creatorId: existing.creator,
+              lastSubmittedBy,
+              occupiedMeasurementId: existing.occupiedMeasurementId,
+              userId,
+              isAdmin
+            })
+          ) {
+            return res.status(403).json({ error: '当前状态下无权编辑该质量验收单' })
+          }
+          const updatePayload = await buildQualityAcceptanceUpdatePayload({
+            body,
+            projectId,
+            projectDb
+          })
+          if (Object.keys(updatePayload).length > 0) {
+            const updated = await updateQualityAcceptanceFormFactory({ db: projectDb })(
+              formId,
+              updatePayload
+            )
+            if (updated) existing = updated
+            await recalculateProjectCostSummaryFactory({ db: projectDb })({ projectId })
+          }
+        }
+
+        await submitQualityAcceptanceFormWorkflow({
+          form: existing,
+          projectId,
+          projectDb,
+          userId,
+          isAdmin,
+          comment:
+            normalizeQualityAcceptanceOptionalString(body.comment) ||
+            normalizeQualityAcceptanceOptionalString(body.remark)
+        })
+
+        const latest =
+          (await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+            formId,
+            projectId
+          })) || existing
+
+        const [enriched] = await enrichQualityAcceptanceFormsWithApproval({
+          forms: [latest],
+          projectId,
+          projectDb,
+          userId,
+          isAdmin,
+          includeHistory: true
+        })
+
+        return res.status(200).json({
+          success: true,
+          instanceId: enriched?.flowInstanceId || null,
+          record: enriched,
+          ...enriched
+        })
+      } catch (e) {
+        return handleQualityAcceptanceRouteError(
+          req,
+          res,
+          e,
+          'Quality acceptance submit error'
+        )
+      }
+    }
+  )
+
+  // 10. 质量验收单当前节点审批通过
+  app.post(
+    '/api/v1/projects/:projectId/quality-acceptance/forms/:formId/approve',
+    json({ limit: '10mb' }),
+    authMiddlewareCreator(streamReadPermissionsPipelineFactory({ getStream })),
+    async (req: Request, res: Response) => {
+      const userId = req.context.userId
+      if (!userId) {
+        throw new UnauthorizedError('User not authenticated.')
+      }
+
+      try {
+        const { projectId, formId } = req.params
+        const projectDb = await getProjectDbClient({ projectId })
+        const existing = await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+          formId,
+          projectId
+        })
+        if (!existing) {
+          return res.status(404).json({ error: '质量验收单不存在' })
+        }
+
+        const isAdmin = isServerAdminRole(req)
+        const [detailBefore] = await enrichQualityAcceptanceFormsWithApproval({
+          forms: [existing],
+          projectId,
+          projectDb,
+          userId,
+          isAdmin,
+          includeHistory: false
+        })
+
+        if (detailBefore.reviewStatus !== 'PENDING') {
+          return res.status(400).json({ error: '当前质量验收单不处于审核中状态' })
+        }
+        if (!detailBefore.flowInstanceId) {
+          return res.status(400).json({ error: '该质量验收单尚未关联审批流程实例' })
+        }
+        if (!detailBefore.canApprove) {
+          return res.status(403).json({ error: '当前用户不是该审核节点的审批人' })
+        }
+
+        const body = (req.body || {}) as Record<string, unknown>
+        const comment =
+          normalizeQualityAcceptanceOptionalString(body.comment) ||
+          normalizeQualityAcceptanceOptionalString(body.remark)
+        const userRow = await db('users')
+          .where('id', userId)
+          .select('email', 'name')
+          .first()
+
+        await approveApprovalInstanceFactory({ db })({
+          instanceId: detailBefore.flowInstanceId,
+          comment,
+          actorUserId: userId,
+          actorEmail: userRow?.email
+            ? String(userRow.email).trim().toLowerCase()
+            : null,
+          actorName: userRow?.name ? String(userRow.name).trim() : null,
+          forceByAdmin: isAdmin
+        })
+
+        const updatedBinding = await db('approval_flow_bindings')
+          .where('subjectKey', `${QUALITY_ACCEPTANCE_FORM_TABLE}:${formId}`)
+          .select('status')
+          .first()
+        const nextReviewStatus = resolveQualityAcceptanceReviewStatus({
+          bindingStatus: updatedBinding?.status || null,
+          reviewStatus: existing.reviewStatus
+        })
+        if (nextReviewStatus !== existing.reviewStatus) {
+          await updateQualityAcceptanceFormFactory({ db: projectDb })(formId, {
+            reviewStatus: nextReviewStatus
+          })
+        }
+
+        await publishApprovalFlowTodoCountUpdated()
+
+        const latest =
+          (await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+            formId,
+            projectId
+          })) || existing
+
+        const [enriched] = await enrichQualityAcceptanceFormsWithApproval({
+          forms: [latest],
+          projectId,
+          projectDb,
+          userId,
+          isAdmin,
+          includeHistory: true
+        })
+
+        return res.status(200).json({
+          success: true,
+          record: enriched,
+          ...enriched
+        })
+      } catch (e) {
+        return handleQualityAcceptanceRouteError(
+          req,
+          res,
+          e,
+          'Quality acceptance approve error'
+        )
+      }
+    }
+  )
+
+  // 11. 质量验收单回退开始节点
+  app.post(
+    '/api/v1/projects/:projectId/quality-acceptance/forms/:formId/return',
+    json({ limit: '10mb' }),
+    authMiddlewareCreator(streamReadPermissionsPipelineFactory({ getStream })),
+    async (req: Request, res: Response) => {
+      const userId = req.context.userId
+      if (!userId) {
+        throw new UnauthorizedError('User not authenticated.')
+      }
+
+      try {
+        const { projectId, formId } = req.params
+        const body = (req.body || {}) as Record<string, unknown>
+        const comment = String(body.comment || body.reason || body.remark || '').trim()
+        if (!comment) {
+          return res.status(400).json({ error: '回退必须填写审核意见' })
+        }
+
+        const projectDb = await getProjectDbClient({ projectId })
+        const existing = await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+          formId,
+          projectId
+        })
+        if (!existing) {
+          return res.status(404).json({ error: '质量验收单不存在' })
+        }
+
+        const isAdmin = isServerAdminRole(req)
+        const [detailBefore] = await enrichQualityAcceptanceFormsWithApproval({
+          forms: [existing],
+          projectId,
+          projectDb,
+          userId,
+          isAdmin,
+          includeHistory: false
+        })
+
+        if (detailBefore.reviewStatus !== 'PENDING') {
+          return res.status(400).json({ error: '当前质量验收单不处于审核中状态' })
+        }
+        if (!detailBefore.flowInstanceId) {
+          return res.status(400).json({ error: '该质量验收单尚未关联审批流程实例' })
+        }
+        if (!detailBefore.canApprove) {
+          return res.status(403).json({ error: '当前用户不是该审核节点的审批人' })
+        }
+
+        const userRow = await db('users')
+          .where('id', userId)
+          .select('email', 'name')
+          .first()
+
+        type ReturnToStartParams = Parameters<
+          ReturnType<typeof returnApprovalInstanceToStartFactory>
+        >[0] & { forceByAdmin?: boolean }
+        await returnApprovalInstanceToStartFactory({ db })({
+          instanceId: detailBefore.flowInstanceId,
+          comment,
+          actorUserId: userId,
+          actorEmail: userRow?.email
+            ? String(userRow.email).trim().toLowerCase()
+            : null,
+          actorName: userRow?.name ? String(userRow.name).trim() : null,
+          forceByAdmin: isAdmin
+        } as ReturnToStartParams)
+
+        await updateQualityAcceptanceFormFactory({ db: projectDb })(formId, {
+          reviewStatus: 'RETURNED'
+        })
+
+        await publishApprovalFlowTodoCountUpdated()
+
+        const latest =
+          (await getQualityAcceptanceFormByIdFactory({ db: projectDb })({
+            formId,
+            projectId
+          })) || existing
+
+        const [enriched] = await enrichQualityAcceptanceFormsWithApproval({
+          forms: [latest],
+          projectId,
+          projectDb,
+          userId,
+          isAdmin,
+          includeHistory: true
+        })
+
+        return res.status(200).json({
+          success: true,
+          record: enriched,
+          ...enriched
+        })
+      } catch (e) {
+        return handleQualityAcceptanceRouteError(
+          req,
+          res,
+          e,
+          'Quality acceptance return error'
+        )
+      }
     }
   )
 
@@ -1848,10 +3286,24 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           }
         })
       } else {
+        const refIds = Array.from(
+          new Set(
+            existingItems
+              .flatMap((item: any) => item.sourceAcceptanceIds || [])
+              .filter(Boolean)
+          )
+        )
+        const approvedRows = refIds.length
+          ? await projectDb('quality_acceptance_forms')
+              .whereIn('id', refIds)
+              .andWhere('reviewStatus', 'APPROVED')
+              .select('id')
+          : []
+        const approvedIdSet = new Set(approvedRows.map((row: any) => row.id))
         selectedRows = existingItems.map((item: any) => {
           if (item.isSummaryRow) return item
           const nextIds = (item.sourceAcceptanceIds || []).filter(
-            (aid: any) => !excludedIds.has(aid)
+            (aid: any) => !excludedIds.has(aid) && approvedIdSet.has(aid)
           )
           return { ...item, sourceAcceptanceIds: nextIds }
         })
@@ -1990,6 +3442,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
         if (allSourceAcceptanceIds.length > 0) {
           await trx('quality_acceptance_forms')
             .whereIn('id', allSourceAcceptanceIds)
+            .andWhere('reviewStatus', 'APPROVED')
             .update({
               occupiedMeasurementId: id,
               updatedAt: new Date()
@@ -3200,6 +4653,8 @@ export const qualityAcceptanceRouterFactory = (): Router => {
             'name',
             'code',
             'inspectionLotNumber',
+            'acceptancePart',
+            'reviewStatus',
             'actualFinishDate',
             'workVolume',
             'inspector'
@@ -3873,6 +5328,33 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       const currentStatus = binding ? binding.status : existing.approveStatus || 'START'
       if (currentStatus === 'IN_REVIEW' || currentStatus === 'APPROVED') {
         throw new BadRequestError('已送审，无需重复送审')
+      }
+
+      const measurementItems = await getMonthlyMeasurementItemsFactory({
+        db: projectDb
+      })(id)
+      const linkedAcceptanceIds = Array.from(
+        new Set(
+          measurementItems
+            .flatMap((it: any) =>
+              Array.isArray(it.sourceAcceptanceIds) ? it.sourceAcceptanceIds : []
+            )
+            .filter(Boolean)
+        )
+      )
+      if (linkedAcceptanceIds.length > 0) {
+        const unapprovedForm = await projectDb('quality_acceptance_forms')
+          .whereIn('id', linkedAcceptanceIds)
+          .andWhere((qb) => {
+            qb.whereNull('reviewStatus').orWhereNot('reviewStatus', 'APPROVED')
+          })
+          .select('id')
+          .first()
+        if (unapprovedForm) {
+          throw new BadRequestError(
+            '存在未审核通过的关联质量验收单，仅审核通过的质量验收单可参与月度验工'
+          )
+        }
       }
 
       if (currentStatus === 'RETURNED' && binding) {
@@ -5658,6 +7140,24 @@ const getStatusText = (status: string | null | undefined) => {
       return '未查验'
     default:
       return status || '-'
+  }
+}
+
+const getReviewStatusText = (status: string | null | undefined) => {
+  switch (
+    String(status || '')
+      .trim()
+      .toUpperCase()
+  ) {
+    case 'PENDING':
+      return '审核中'
+    case 'RETURNED':
+      return '已回退'
+    case 'APPROVED':
+      return '已通过'
+    case 'DRAFT':
+    default:
+      return '草稿'
   }
 }
 

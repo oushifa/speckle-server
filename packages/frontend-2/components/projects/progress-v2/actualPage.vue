@@ -402,7 +402,7 @@
     <LayoutDialog
       v-model:open="actualDialogOpen"
       :title="editingActualRecord ? '编辑进度情况' : '新增进度情况'"
-      max-width="lg"
+      max-width="xl"
     >
       <form class="space-y-4 py-1" @submit.prevent="handleSaveActual">
         <!-- 任务名称 -->
@@ -527,6 +527,142 @@
           </div>
         </div>
 
+        <!-- 构件类型 -->
+        <div class="space-y-1.5">
+          <label
+            for="actual-component-type"
+            class="block text-body-xs font-medium text-foreground-2"
+          >
+            构件类型
+          </label>
+          <select
+            id="actual-component-type"
+            :value="actualForm.componentType"
+            aria-label="构件类型"
+            class="h-9 w-full rounded-md border border-outline-3 bg-foundation px-3 text-body-sm text-foreground focus:border-primary focus:outline-none"
+            @change="onComponentTypeChange(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">请选择构件类型</option>
+            <option
+              v-for="typeOption in componentTypeOptions"
+              :key="typeOption"
+              :value="typeOption"
+            >
+              {{ typeOption }}
+            </option>
+          </select>
+        </div>
+
+        <!-- 工序 -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-3">
+            <div class="text-body-xs font-medium text-foreground-2">工序</div>
+            <FormButton
+              size="sm"
+              color="outline"
+              type="button"
+              :icon-left="Plus"
+              @click="addProcedureRow"
+            >
+              添加工序
+            </FormButton>
+          </div>
+
+          <div
+            v-if="actualFormProcedures.length > 0"
+            class="rounded-lg border border-outline-3 overflow-x-auto"
+          >
+            <table class="w-full text-left border-collapse min-w-[640px]">
+              <thead>
+                <tr
+                  class="border-b border-outline-3 bg-foundation-page/70 text-foreground-2 text-body-xs font-medium"
+                >
+                  <th class="py-2 px-2.5 w-40">工序名称</th>
+                  <th class="py-2 px-2.5 w-44">实际开始时间</th>
+                  <th class="py-2 px-2.5 w-44">实际结束时间</th>
+                  <th class="py-2 px-2.5">备注</th>
+                  <th class="py-2 px-2.5 text-center w-14">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="(proc, idx) in actualFormProcedures"
+                  :key="proc.id"
+                  class="border-b last:border-b-0 border-outline-2 bg-foundation"
+                >
+                  <td class="py-2 px-2.5">
+                    <div
+                      v-if="
+                        actualForm.componentType &&
+                        getProcedureOptionsForRow(proc.procedureName).length === 0
+                      "
+                      class="h-8 px-2 flex items-center rounded border border-outline-3 text-body-xs text-foreground-2 bg-foundation-page/50"
+                    >
+                      该类型未配置工序
+                    </div>
+                    <select
+                      v-else
+                      v-model="proc.procedureName"
+                      :disabled="!actualForm.componentType"
+                      :aria-label="`第 ${idx + 1} 行工序名称`"
+                      class="h-8 w-full rounded border border-outline-3 bg-foundation px-2 text-body-xs text-foreground focus:border-primary focus:outline-none disabled:bg-foundation-page disabled:text-foreground-2 disabled:cursor-not-allowed"
+                    >
+                      <option value="">
+                        {{
+                          actualForm.componentType ? '请选择工序' : '请先选择构件类型'
+                        }}
+                      </option>
+                      <option
+                        v-for="procOpt in getProcedureOptionsForRow(proc.procedureName)"
+                        :key="procOpt"
+                        :value="procOpt"
+                      >
+                        {{ procOpt }}
+                      </option>
+                    </select>
+                  </td>
+                  <td class="py-2 px-2.5">
+                    <input
+                      v-model="proc.actualStartDate"
+                      type="datetime-local"
+                      :aria-label="`第 ${idx + 1} 行实际开始时间`"
+                      class="h-8 w-full rounded border border-outline-3 bg-foundation px-2 text-body-xs text-foreground focus:border-primary focus:outline-none"
+                    />
+                  </td>
+                  <td class="py-2 px-2.5">
+                    <input
+                      v-model="proc.actualEndDate"
+                      type="datetime-local"
+                      :aria-label="`第 ${idx + 1} 行实际结束时间`"
+                      class="h-8 w-full rounded border border-outline-3 bg-foundation px-2 text-body-xs text-foreground focus:border-primary focus:outline-none"
+                    />
+                  </td>
+                  <td class="py-2 px-2.5">
+                    <input
+                      v-model="proc.remark"
+                      type="text"
+                      placeholder="请输入备注"
+                      :aria-label="`第 ${idx + 1} 行工序备注`"
+                      class="h-8 w-full rounded border border-outline-3 bg-foundation px-2 text-body-xs text-foreground placeholder:text-foreground-2/60 focus:border-primary focus:outline-none"
+                    />
+                  </td>
+                  <td class="py-2 px-2.5 text-center">
+                    <button
+                      type="button"
+                      class="p-1.5 rounded text-danger hover:bg-danger/10 transition-colors"
+                      :aria-label="`删除工序 ${idx + 1}`"
+                      title="删除工序"
+                      @click="removeProcedureRow(proc.id)"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <!-- 备注 -->
         <div class="space-y-1.5">
           <div class="block text-body-xs font-medium text-foreground-2">备注</div>
@@ -579,7 +715,7 @@
     <LayoutDialog
       v-model:open="viewActualDialogOpen"
       title="进度情况详情"
-      max-width="md"
+      max-width="lg"
     >
       <div v-if="viewingActualRecord" class="space-y-4 py-2 text-body-sm">
         <!-- 任务名称 -->
@@ -643,6 +779,60 @@
             >
               {{ formatYmd(viewingActualRecord.actualEndDate) }}
             </div>
+          </div>
+        </div>
+
+        <!-- 构件类型 -->
+        <div class="space-y-1">
+          <div class="text-body-xs font-medium text-foreground-2">构件类型</div>
+          <div
+            class="text-foreground bg-foundation-page px-3 py-2 rounded-md border border-outline-3 text-body-xs"
+          >
+            {{ viewingActualRecord.componentType || '-' }}
+          </div>
+        </div>
+
+        <!-- 工序 -->
+        <div class="space-y-1.5">
+          <div class="text-body-xs font-medium text-foreground-2">工序</div>
+          <div
+            v-if="viewingActualRecord.procedures?.length"
+            class="rounded-lg border border-outline-3 overflow-x-auto"
+          >
+            <table class="w-full text-left border-collapse text-body-xs">
+              <thead>
+                <tr
+                  class="border-b border-outline-3 bg-foundation-page text-foreground-2 font-medium"
+                >
+                  <th class="py-2 px-3">工序名称</th>
+                  <th class="py-2 px-3 text-center">实际开始时间</th>
+                  <th class="py-2 px-3 text-center">实际结束时间</th>
+                  <th class="py-2 px-3">备注</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="(proc, idx) in viewingActualRecord.procedures"
+                  :key="proc.id || idx"
+                  class="border-b last:border-b-0 border-outline-2 bg-foundation text-foreground"
+                >
+                  <td class="py-2 px-3">{{ proc.procedureName || '-' }}</td>
+                  <td class="py-2 px-3 text-center tabular-nums">
+                    {{ formatProcedureDateTime(proc.actualStartDate) }}
+                  </td>
+                  <td class="py-2 px-3 text-center tabular-nums">
+                    {{ formatProcedureDateTime(proc.actualEndDate) }}
+                  </td>
+                  <td class="py-2 px-3">{{ proc.remark || '-' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div
+            v-else
+            class="text-foreground-2 bg-foundation-page px-3 py-2 rounded-md border border-outline-3 text-body-xs"
+          >
+            暂无工序
           </div>
         </div>
 
@@ -992,9 +1182,11 @@ import {
   deleteProgressV2Milestone,
   getProgressV2ActualRecordsExportUrl,
   importProgressV2ActualRecordsFromExcel,
+  type ProgressV2ActualProcedure,
   type ProgressV2ActualRecord,
   type ProgressV2Milestone
 } from '~/lib/projects/api/progress-v2'
+import { getComponentProcedureOptions } from '~/lib/projects/api/component-procedure'
 
 const route = useRoute()
 const projectId = computed(() => {
@@ -1205,6 +1397,7 @@ const handleExportActualExcel = () => {
 const actualForm = reactive({
   taskName: '',
   componentCode: '',
+  componentType: '',
   planStartDate: '',
   planEndDate: '',
   actualStartDate: new Date().toISOString().slice(0, 10),
@@ -1213,6 +1406,95 @@ const actualForm = reactive({
   reportDate: new Date().toISOString().slice(0, 10),
   remark: ''
 })
+
+type ActualFormProcedureRow = {
+  id: string
+  procedureName: string
+  actualStartDate: string
+  actualEndDate: string
+  remark: string
+}
+
+const configuredComponentTypes = ref<string[]>([])
+const configuredProceduresByType = ref<Record<string, string[]>>({})
+const actualFormProcedures = ref<ActualFormProcedureRow[]>([])
+
+const loadComponentProcedureOptions = async () => {
+  if (!projectId.value) return
+  try {
+    const opts = await getComponentProcedureOptions({
+      projectId: projectId.value,
+      apiOrigin
+    })
+    configuredComponentTypes.value = opts.componentTypes || []
+    configuredProceduresByType.value = opts.proceduresByType || {}
+  } catch {
+    // 静默兜底，避免配置接口异常阻断进度管理主流程
+  }
+}
+
+const componentTypeOptions = computed(() => {
+  const current = (actualForm.componentType || '').trim()
+  if (current && !configuredComponentTypes.value.includes(current)) {
+    return [...configuredComponentTypes.value, current]
+  }
+  return configuredComponentTypes.value
+})
+
+const getProcedureOptionsForRow = (currentName: string): string[] => {
+  const type = (actualForm.componentType || '').trim()
+  if (!type) return []
+  const configured = configuredProceduresByType.value[type] || []
+  const trimmedCurrent = (currentName || '').trim()
+  if (trimmedCurrent && !configured.includes(trimmedCurrent)) {
+    return [...configured, trimmedCurrent]
+  }
+  return configured
+}
+
+const onComponentTypeChange = (nextType: string) => {
+  actualForm.componentType = nextType
+  const allowed = new Set(configuredProceduresByType.value[nextType.trim()] || [])
+  actualFormProcedures.value = actualFormProcedures.value.map((row) => ({
+    ...row,
+    procedureName: allowed.has(row.procedureName) ? row.procedureName : ''
+  }))
+}
+
+const addProcedureRow = () => {
+  actualFormProcedures.value.push({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    procedureName: '',
+    actualStartDate: '',
+    actualEndDate: '',
+    remark: ''
+  })
+}
+
+const removeProcedureRow = (id: string) => {
+  actualFormProcedures.value = actualFormProcedures.value.filter((p) => p.id !== id)
+}
+
+const toDateTimeLocalValue = (value?: string | null): string => {
+  if (!value) return ''
+  const trimmed = value.trim()
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})[T\s]+(\d{2}:\d{2})/)
+  if (match) return `${match[1]}T${match[2]}`
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return `${trimmed}T00:00`
+  return ''
+}
+
+const fromDateTimeLocalValue = (value?: string | null): string | null => {
+  if (!value) return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  return trimmed.replace('T', ' ').slice(0, 16)
+}
+
+const formatProcedureDateTime = (value?: string | null): string => {
+  if (!value) return '-'
+  return value.trim().replace('T', ' ').slice(0, 16) || '-'
+}
 
 const actualFormSelections = ref<
   Array<{ modelId: string; applicationIds: string[]; componentCodes?: string[] }>
@@ -1293,9 +1575,11 @@ const openViewActualDialog = (rec: ProgressV2ActualRecord) => {
 }
 
 const openCreateActualDialog = () => {
+  void loadComponentProcedureOptions()
   editingActualRecord.value = null
   actualForm.taskName = ''
   actualForm.componentCode = ''
+  actualForm.componentType = ''
   actualForm.planStartDate = ''
   actualForm.planEndDate = ''
   actualForm.actualStartDate = new Date().toISOString().slice(0, 10)
@@ -1303,14 +1587,17 @@ const openCreateActualDialog = () => {
   actualForm.reporter = ''
   actualForm.reportDate = new Date().toISOString().slice(0, 10)
   actualForm.remark = ''
+  actualFormProcedures.value = []
   actualFormSelections.value = []
   actualDialogOpen.value = true
 }
 
 const openEditActualDialog = (rec: ProgressV2ActualRecord) => {
+  void loadComponentProcedureOptions()
   editingActualRecord.value = rec
   actualForm.taskName = rec.taskName
   actualForm.componentCode = rec.componentCode || ''
+  actualForm.componentType = rec.componentType || ''
   actualForm.planStartDate = rec.planStartDate ? rec.planStartDate.slice(0, 10) : ''
   actualForm.planEndDate = rec.planEndDate ? rec.planEndDate.slice(0, 10) : ''
   actualForm.actualStartDate = rec.actualStartDate
@@ -1320,6 +1607,15 @@ const openEditActualDialog = (rec: ProgressV2ActualRecord) => {
   actualForm.reporter = rec.reporter || ''
   actualForm.reportDate = rec.reportDate ? rec.reportDate.slice(0, 10) : ''
   actualForm.remark = rec.remark || ''
+  actualFormProcedures.value = Array.isArray(rec.procedures)
+    ? rec.procedures.map((p, idx) => ({
+        id: p.id || `proc-${idx}`,
+        procedureName: p.procedureName || '',
+        actualStartDate: toDateTimeLocalValue(p.actualStartDate),
+        actualEndDate: toDateTimeLocalValue(p.actualEndDate),
+        remark: p.remark || ''
+      }))
+    : []
   actualFormSelections.value = getRecordSelections(rec)
   actualDialogOpen.value = true
 }
@@ -1435,11 +1731,40 @@ const handleSaveActual = async () => {
     return
   }
 
+  // 2. 校验工序：过滤全空行；填了时间或备注但未选工序名称则拦截提示
+  const nonEmptyProcedures = actualFormProcedures.value.filter(
+    (p) =>
+      p.procedureName.trim() ||
+      p.actualStartDate.trim() ||
+      p.actualEndDate.trim() ||
+      p.remark.trim()
+  )
+  if (nonEmptyProcedures.some((p) => !p.procedureName.trim())) {
+    triggerNotification({
+      type: ToastNotificationType.Warning,
+      title: '校验提示',
+      description: '已添加的工序必须选择工序名称'
+    })
+    return
+  }
+
+  const proceduresPayload: ProgressV2ActualProcedure[] = nonEmptyProcedures.map(
+    (p) => ({
+      id: p.id,
+      procedureName: p.procedureName.trim(),
+      actualStartDate: fromDateTimeLocalValue(p.actualStartDate),
+      actualEndDate: fromDateTimeLocalValue(p.actualEndDate),
+      remark: p.remark.trim() || null
+    })
+  )
+
   isSavingActual.value = true
   try {
     const saveData = {
       taskName: actualForm.taskName,
       componentCode: actualForm.componentCode || null,
+      componentType: actualForm.componentType.trim() || null,
+      procedures: proceduresPayload,
       planStartDate: actualForm.planStartDate || null,
       planEndDate: actualForm.planEndDate || null,
       actualStartDate: actualForm.actualStartDate || null,
@@ -1788,5 +2113,6 @@ watch(
 
 onMounted(() => {
   loadActualRecords()
+  void loadComponentProcedureOptions()
 })
 </script>

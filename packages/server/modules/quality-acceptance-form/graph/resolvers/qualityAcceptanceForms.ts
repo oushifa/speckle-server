@@ -13,16 +13,21 @@ import {
   updateQualityAcceptanceFormFactory
 } from '@/modules/quality-acceptance-form/repositories/qualityAcceptanceForms'
 import { getBoqItemFactory } from '@/modules/bop-item/repositories/boq'
-import { BadRequestError } from '@/modules/shared/errors'
+import { BadRequestError, ForbiddenError } from '@/modules/shared/errors'
 import { getProjectDbClient } from '@/modules/multiregion/utils/dbSelector'
 import { throwIfAuthNotOk } from '@/modules/shared/helpers/errorHelper'
 import type { GraphQLContext } from '@/modules/shared/helpers/typeHelper'
 import type { BIM } from '@/modules/quality-acceptance-form/helpers/types'
 import { adminOverrideEnabled } from '@/modules/shared/helpers/envHelper'
-import { isNonNullable } from '@speckle/shared'
-import { Roles } from '@speckle/shared'
+import { isNonNullable, Roles } from '@speckle/shared'
 import { keyBy } from 'lodash-es'
 import { recalculateProjectCostSummaryFactory } from '@/modules/project-statistics/services/projectCostSummaries'
+import { ApprovalFlowInstanceStatus } from '@/modules/flow/repositories/approvalFlows'
+import { scheduleApprovalFlowTodoSync } from '@/modules/unified-work-sync/services/approvalFlowTodoSync'
+import {
+  ApprovalFlowSubscriptions,
+  publish
+} from '@/modules/shared/utils/subscriptions'
 import {
   createQualityAcceptanceFormEntryFactory,
   importQualityAcceptanceFormsFactory,
@@ -32,13 +37,39 @@ import {
   QUALITY_ACCEPTANCE_FORM_TABLE
 } from '@/modules/quality-acceptance-form/services/qualityAcceptanceForms'
 import {
+  canDeleteQualityAcceptanceForm,
+  canEditQualityAcceptanceForm,
   isQualityAcceptanceFormStatusLocked,
   QUALITY_ACCEPTANCE_LOCKED_BY_STATUS_MESSAGE,
-  QUALITY_ACCEPTANCE_OCCUPIED_MESSAGE
+  QUALITY_ACCEPTANCE_OCCUPIED_MESSAGE,
+  resolveQualityAcceptanceReviewStatus
 } from '@/modules/quality-acceptance-form/helpers/formLock'
 
 const hasServerAdminOverride = (ctx: GraphQLContext) =>
   adminOverrideEnabled() && ctx.role === Roles.Server.Admin
+
+const loadFormBindingState = async (params: {
+  projectId: string
+  formId: string
+  formReviewStatus?: string | null
+}) => {
+  const subjectKey = buildApprovalBindingSubjectKey({
+    subjectType: 'FORM_RECORD',
+    subjectTable: QUALITY_ACCEPTANCE_FORM_TABLE,
+    subjectId: params.formId
+  })
+  const rawBinding = await getApprovalFlowBindingBySubjectKeyFactory({ db })(subjectKey)
+  const binding =
+    rawBinding && rawBinding.projectId === params.projectId ? rawBinding : null
+  return {
+    binding,
+    reviewStatus: resolveQualityAcceptanceReviewStatus({
+      bindingStatus: binding?.status || null,
+      reviewStatus: params.formReviewStatus
+    }),
+    lastSubmittedBy: binding?.lastSubmittedBy ? String(binding.lastSubmittedBy) : null
+  }
+}
 
 /** 把表单上存的 blob id 数组还原成 BlobMetadata（附件 / 过程文件共用） */
 const resolveQualityAcceptanceBlobMetadata = async (params: {
@@ -82,11 +113,10 @@ type CreateQualityAcceptanceFormArgs = {
 
 const resolvers = {
   QualityAcceptanceForm: {
-    boqItem: async (
-      parent: { boqItemId?: string | null; project_id?: string | null },
-      _args: unknown,
-      ctx: GraphQLContext
-    ) => {
+    boqItem: async (parent: {
+      boqItemId?: string | null
+      project_id?: string | null
+    }) => {
       if (!parent.boqItemId || !parent.project_id) return null
       const projectDb = await getProjectDbClient({ projectId: parent.project_id })
       return await getBoqItemFactory({ db: projectDb })({
@@ -282,16 +312,23 @@ const resolvers = {
         })
         throwIfAuthNotOk(canUpdate)
       }
+      if (!ctx.userId) throw new BadRequestError('Authentication required')
 
-      const subjectKey = buildApprovalBindingSubjectKey({
-        subjectType: 'FORM_RECORD',
-        subjectTable: QUALITY_ACCEPTANCE_FORM_TABLE,
-        subjectId: args.input.id
+      const projectDb = await getProjectDbClient({ projectId: args.input.projectId })
+      const existingForm = await projectDb(QUALITY_ACCEPTANCE_FORM_TABLE)
+        .where('id', args.input.id)
+        .andWhere('project_id', args.input.projectId)
+        .first()
+      if (!existingForm) throw new BadRequestError('Quality acceptance form not found')
+
+      const { binding, reviewStatus, lastSubmittedBy } = await loadFormBindingState({
+        projectId: args.input.projectId,
+        formId: args.input.id,
+        formReviewStatus: existingForm.reviewStatus
       })
-      const binding = await getApprovalFlowBindingBySubjectKeyFactory({ db })(
-        subjectKey
-      )
-      if (binding && binding.projectId === args.input.projectId) {
+      const isAdmin = ctx.role === Roles.Server.Admin
+
+      if (binding) {
         if (binding.status === 'IN_REVIEW') {
           throw new BadRequestError(
             'Quality acceptance form cannot be edited while approval is in review'
@@ -312,15 +349,24 @@ const resolvers = {
         }
       }
 
-      const projectDb = await getProjectDbClient({ projectId: args.input.projectId })
-      const existingForm = await projectDb(QUALITY_ACCEPTANCE_FORM_TABLE)
-        .where('id', args.input.id)
-        .first()
+      if (
+        !canEditQualityAcceptanceForm({
+          reviewStatus,
+          creatorId: existingForm.creator,
+          lastSubmittedBy,
+          occupiedMeasurementId: existingForm.occupiedMeasurementId,
+          userId: ctx.userId,
+          isAdmin
+        })
+      ) {
+        throw new ForbiddenError('当前状态下无权编辑该质量验收单')
+      }
+
       // 查验中 / 已查验：不可编辑（含附件）
-      if (existingForm && isQualityAcceptanceFormStatusLocked(existingForm)) {
+      if (isQualityAcceptanceFormStatusLocked(existingForm)) {
         throw new BadRequestError(QUALITY_ACCEPTANCE_LOCKED_BY_STATUS_MESSAGE)
       }
-      if (existingForm?.occupiedMeasurementId) {
+      if (existingForm.occupiedMeasurementId) {
         throw new BadRequestError(QUALITY_ACCEPTANCE_OCCUPIED_MESSAGE)
       }
 
@@ -376,6 +422,7 @@ const resolvers = {
         })
         throwIfAuthNotOk(canUpdate)
       }
+      if (!ctx.userId) throw new BadRequestError('Authentication required')
 
       const projectDb = await getProjectDbClient({ projectId: args.input.projectId })
       const existingForm = await projectDb(QUALITY_ACCEPTANCE_FORM_TABLE)
@@ -383,6 +430,24 @@ const resolvers = {
         .andWhere('project_id', args.input.projectId)
         .first()
       if (!existingForm) throw new BadRequestError('Quality acceptance form not found')
+
+      const { reviewStatus, lastSubmittedBy } = await loadFormBindingState({
+        projectId: args.input.projectId,
+        formId: args.input.id,
+        formReviewStatus: existingForm.reviewStatus
+      })
+      if (
+        !canEditQualityAcceptanceForm({
+          reviewStatus,
+          creatorId: existingForm.creator,
+          lastSubmittedBy,
+          occupiedMeasurementId: existingForm.occupiedMeasurementId,
+          userId: ctx.userId,
+          isAdmin: ctx.role === Roles.Server.Admin
+        })
+      ) {
+        throw new ForbiddenError('当前状态下无权修改该质量验收单附件')
+      }
 
       const updated = await updateQualityAcceptanceFormFactory({ db: projectDb })(
         args.input.id,
@@ -406,13 +471,76 @@ const resolvers = {
         })
         throwIfAuthNotOk(canUpdate)
       }
+      if (!ctx.userId) throw new BadRequestError('Authentication required')
 
       const projectDb = await getProjectDbClient({ projectId: args.input.projectId })
       const existingForm = await projectDb(QUALITY_ACCEPTANCE_FORM_TABLE)
         .where('id', args.input.id)
+        .andWhere('project_id', args.input.projectId)
         .first()
       if (existingForm?.occupiedMeasurementId) {
         throw new BadRequestError('该质量验收单已被月度验工关联，不可删除')
+      }
+
+      if (existingForm) {
+        const { binding, reviewStatus, lastSubmittedBy } = await loadFormBindingState({
+          projectId: args.input.projectId,
+          formId: args.input.id,
+          formReviewStatus: existingForm.reviewStatus
+        })
+        if (
+          !canDeleteQualityAcceptanceForm({
+            reviewStatus,
+            creatorId: existingForm.creator,
+            lastSubmittedBy,
+            occupiedMeasurementId: existingForm.occupiedMeasurementId,
+            approveStatus: existingForm.approveStatus,
+            userId: ctx.userId,
+            isAdmin: ctx.role === Roles.Server.Admin
+          })
+        ) {
+          throw new ForbiddenError('当前状态下无权删除该质量验收单')
+        }
+
+        if (binding) {
+          const nonTerminalInstances = await db('approval_flow_instances')
+            .where('bindingId', binding.id)
+            .whereIn('status', [
+              ApprovalFlowInstanceStatus.Pending,
+              ApprovalFlowInstanceStatus.Returned
+            ])
+            .select('id')
+
+          if (nonTerminalInstances.length > 0) {
+            const instanceIds = nonTerminalInstances.map((inst: { id: string }) =>
+              String(inst.id)
+            )
+            await db('approval_flow_instances').whereIn('id', instanceIds).update({
+              status: ApprovalFlowInstanceStatus.Canceled,
+              updatedAt: new Date()
+            })
+            await db('approval_flow_instance_steps')
+              .whereIn('instanceId', instanceIds)
+              .whereIn('status', ['PENDING', 'WAITING'])
+              .update({
+                status: 'CANCELED',
+                completedAt: new Date()
+              })
+            for (const instanceId of instanceIds) {
+              scheduleApprovalFlowTodoSync({
+                instanceId,
+                reason: 'quality-acceptance-form-deleted'
+              })
+            }
+          }
+
+          await db('approval_flow_bindings').where('id', binding.id).delete()
+          await publish(ApprovalFlowSubscriptions.ApprovalFlowTodoCountUpdated, {
+            approvalFlowTodoCountUpdated: {
+              pendingForMeCount: 0
+            }
+          })
+        }
       }
 
       const deleted = await deleteQualityAcceptanceFormFactory({ db: projectDb })(

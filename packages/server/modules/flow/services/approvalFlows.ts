@@ -124,6 +124,41 @@ const FORCED_SAFETY_MEASUREMENT_HOOKS = {
   ]
 } as const
 
+const FORCED_QUALITY_ACCEPTANCE_HOOKS = {
+  onInstancePending: [
+    {
+      type: 'updateResourceFields',
+      fields: {
+        reviewStatus: '$STATUS'
+      }
+    }
+  ],
+  onInstanceApproved: [
+    {
+      type: 'updateResourceFields',
+      fields: {
+        reviewStatus: '$STATUS'
+      }
+    }
+  ],
+  onInstanceRejected: [
+    {
+      type: 'updateResourceFields',
+      fields: {
+        reviewStatus: '$STATUS'
+      }
+    }
+  ],
+  onInstanceCanceled: [
+    {
+      type: 'updateResourceFields',
+      fields: {
+        reviewStatus: '$STATUS'
+      }
+    }
+  ]
+} as const
+
 type FlowStepSnapshot = {
   definitionStepId: string | null
   name: string
@@ -168,22 +203,25 @@ const shouldAllowParallelInstancesForSameResource = (
   effectConfig: Record<string, unknown> | null
 ) => Boolean(effectConfig?.allowParallelInstancesForSameResource)
 
-const mapFlowStatusToQualityAcceptanceApproveStatus = (
+const mapFlowStatusToQualityAcceptanceReviewStatus = (
   status: string,
   currentStep?: number | null
 ) => {
-  // 流程回退到开始节点时，状态保持为「查验中」
   if (
     status === ApprovalFlowInstanceStatus.Pending &&
     currentStep === START_STEP_INDEX
   ) {
-    return 'PENDING'
+    return 'RETURNED'
   }
   if (status === ApprovalFlowInstanceStatus.Pending) return 'PENDING'
   if (status === ApprovalFlowInstanceStatus.Approved) return 'APPROVED'
-  if (status === ApprovalFlowInstanceStatus.Rejected) return 'REJECTED'
-  // 流程被删除/撤销时，验收单状态重置为「未查验」（null）
-  if (status === ApprovalFlowInstanceStatus.Canceled) return null
+  if (
+    status === ApprovalFlowInstanceStatus.Returned ||
+    status === ApprovalFlowInstanceStatus.Rejected
+  ) {
+    return 'RETURNED'
+  }
+  if (status === ApprovalFlowInstanceStatus.Canceled) return 'DRAFT'
   return 'PENDING'
 }
 
@@ -247,8 +285,16 @@ const resolveDefinitionEffectConfig = (params: {
     params.resourceId && params.resourceId.startsWith('safety_measures:')
   const isBoqReview =
     params.resourceId && params.resourceId.startsWith('boq_review_records:')
+  const isQualityAcceptance = Boolean(
+    params.resourceId && params.resourceId.startsWith('quality_acceptance_forms:')
+  )
 
-  if (!isMonthlyMeasurement && !isSafetyMeasure && !isBoqReview) {
+  if (
+    !isMonthlyMeasurement &&
+    !isSafetyMeasure &&
+    !isBoqReview &&
+    !isQualityAcceptance
+  ) {
     return params.effectConfig
   }
 
@@ -261,12 +307,22 @@ const resolveDefinitionEffectConfig = (params: {
 
   const forcedHooks = isMonthlyMeasurement
     ? FORCED_MONTHLY_MEASUREMENT_HOOKS
+    : isQualityAcceptance
+    ? FORCED_QUALITY_ACCEPTANCE_HOOKS
     : FORCED_SAFETY_MEASUREMENT_HOOKS
 
   for (const [event, actions] of Object.entries(forcedHooks)) {
-    mergedHooks[event] = toHookActions(mergedHooks[event]).length
-      ? mergedHooks[event]
-      : actions
+    const existingEventActions = toHookActions(mergedHooks[event])
+    if (isQualityAcceptance) {
+      const hasReviewStatusAction = existingEventActions.some(
+        (action) =>
+          action.fields &&
+          Object.prototype.hasOwnProperty.call(action.fields, 'reviewStatus')
+      )
+      mergedHooks[event] = hasReviewStatusAction ? mergedHooks[event] : actions
+    } else {
+      mergedHooks[event] = existingEventActions.length ? mergedHooks[event] : actions
+    }
   }
   next.hooks = mergedHooks
   return next
@@ -324,14 +380,17 @@ const updateResourceByHookAction = async (params: {
     if (parsed.formTable === QUALITY_ACCEPTANCE_FORM_TABLE) {
       const formPayload: Record<string, unknown> = {}
       for (const [key, value] of Object.entries(payload)) {
+        // 严禁审批流钩子修改计量状态 approveStatus，仅允许写 reviewStatus
+        if (key === 'approveStatus') continue
         formPayload[key] =
-          key === 'approveStatus' && typeof value === 'string'
-            ? mapFlowStatusToQualityAcceptanceApproveStatus(
+          key === 'reviewStatus' && typeof value === 'string'
+            ? mapFlowStatusToQualityAcceptanceReviewStatus(
                 value,
                 params.instance.currentStep
               )
             : value
       }
+      if (!Object.keys(formPayload).length) return
       await updateQualityAcceptanceFormFactory({ db: params.trx })(
         parsed.formId,
         formPayload
@@ -1591,7 +1650,8 @@ export const resetApprovalFlowToUnsubmittedFactory =
       if (!parsed) return updated
       if (parsed.formTable === QUALITY_ACCEPTANCE_FORM_TABLE) {
         await updateQualityAcceptanceFormFactory({ db: trx })(parsed.formId, {
-          approveStatus: null
+          reviewStatus: 'DRAFT',
+          flowInstanceId: null
         })
         await recalculateProjectCostSummaryIfNeeded({
           trx,

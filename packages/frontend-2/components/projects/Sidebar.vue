@@ -426,7 +426,8 @@
                     'project-sidebar-group-wrapper',
                     isProjectSectionActive([
                       '/config-center/main-material',
-                      '/config-center/prepayment-item'
+                      '/config-center/prepayment-item',
+                      '/config-center/component-procedure'
                     ]) && 'project-sidebar-group-wrapper-active'
                   ]"
                   title="配置中心"
@@ -468,6 +469,22 @@
                       ]"
                       extra-padding
                       label="预付 (留) 款条目"
+                    ></LayoutSidebarMenuGroupItem>
+                  </NuxtLink>
+                  <NuxtLink
+                    v-if="showWorkspaceLinks"
+                    :to="projectBaseRoutePath + '/config-center/component-procedure'"
+                    @click="isOpenMobile = false"
+                  >
+                    <LayoutSidebarMenuGroupItem
+                      :class="[
+                        'py-2',
+                        isProjectActive('/config-center/component-procedure') &&
+                          'bg-white/10 hover:!bg-white/10 border-l-4 border-blue-400',
+                        'text-white/80 hover:bg-white/5 hover:text-white border-l-4 border-transparent'
+                      ]"
+                      extra-padding
+                      label="构件-工序配置"
                     ></LayoutSidebarMenuGroupItem>
                   </NuxtLink>
                 </LayoutSidebarMenuGroup>

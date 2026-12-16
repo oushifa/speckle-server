@@ -919,6 +919,13 @@ const approvalTemplates: ApprovalTemplate[] = [
     description:
       '标准清单复核与签证变更审批流程模板（施工单位 -> 财务监理审核 -> 合约部审核）',
     roles: ['施工单位', '财务监理审核', '合约部审核']
+  },
+  {
+    id: 'QUALITY_ACCEPTANCE_TEMPLATE_1',
+    name: '质量验收（模版1）',
+    categoryId: 'QUALITY_ACCEPTANCE',
+    description: '标准质量验收审批流程模板（开始节点 -> 施工监理审核 -> 流程结束）',
+    roles: ['施工监理审核']
   }
 ]
 

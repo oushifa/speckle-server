@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Knex } from 'knex'
 import cryptoRandomString from 'crypto-random-string'
 import { getBoqItemFactory } from '@/modules/bop-item/repositories/boq'
@@ -13,7 +14,10 @@ import type {
   BimElementEntry,
   BIM
 } from '@/modules/quality-acceptance-form/helpers/types'
-import { isQualityAcceptanceFormStatusLocked } from '@/modules/quality-acceptance-form/helpers/formLock'
+import {
+  isQualityAcceptanceFormStatusLocked,
+  normalizeQualityAcceptanceReviewStatus
+} from '@/modules/quality-acceptance-form/helpers/formLock'
 import { BadRequestError } from '@/modules/shared/errors'
 
 export const QUALITY_ACCEPTANCE_FORM_TABLE = 'quality_acceptance_forms'
@@ -219,6 +223,8 @@ export const createQualityAcceptanceFormEntryFactory =
       BIM: normalizeBIM(params.input.BIM ?? null, params.input.BIMelement ?? null),
       timeZone: normalizeOptionalString(params.input.timeZone),
       approveStatus: normalizeApproveStatus(params.input.approveStatus),
+      reviewStatus: 'DRAFT',
+      flowInstanceId: null,
       createdAt: now,
       updatedAt: now
     })
@@ -291,6 +297,17 @@ export const importQualityAcceptanceFormsFactory =
             if (isQualityAcceptanceFormStatusLocked(existing)) {
               throw new BadRequestError(
                 `该质量验收单(ID: ${existing.id})处于查验中或已查验状态，不可通过导入修改`
+              )
+            }
+            const existingReviewStatus = normalizeQualityAcceptanceReviewStatus(
+              existing.reviewStatus
+            )
+            if (
+              existingReviewStatus === 'PENDING' ||
+              existingReviewStatus === 'APPROVED'
+            ) {
+              throw new BadRequestError(
+                `该质量验收单(ID: ${existing.id})处于审核中或已办结状态，不可通过导入修改`
               )
             }
             if (existing.occupiedMeasurementId) {

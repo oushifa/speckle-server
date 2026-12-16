@@ -40,6 +40,52 @@ export const normalizeQualityAcceptanceFormsSort = (params: {
   return { sortBy, sortOrder }
 }
 
+const applyQualityAcceptanceFormFilters = (
+  q: Knex.QueryBuilder<QualityAcceptanceFormRecord, QualityAcceptanceFormRecord[]>,
+  params: {
+    search?: string | null
+    approveStatus?: string | null
+    reviewStatus?: string | null
+  }
+) => {
+  if (params.search) {
+    q.andWhere((qb) => {
+      qb.whereILike(QualityAcceptanceForms.col.name, `%${params.search}%`)
+        .orWhereILike(QualityAcceptanceForms.col.code, `%${params.search}%`)
+        .orWhereILike(
+          QualityAcceptanceForms.col.inspectionLotNumber,
+          `%${params.search}%`
+        )
+        .orWhereILike(QualityAcceptanceForms.col.acceptancePart, `%${params.search}%`)
+        .orWhereILike(
+          QualityAcceptanceForms.col.acceptanceContent,
+          `%${params.search}%`
+        )
+    })
+  }
+
+  if (params.approveStatus) {
+    if (params.approveStatus === '__NULL__') {
+      q.andWhere((qb) => {
+        qb.whereNull(QualityAcceptanceForms.col.approveStatus).orWhere(
+          QualityAcceptanceForms.col.approveStatus,
+          ''
+        )
+      })
+    } else {
+      q.andWhere(QualityAcceptanceForms.col.approveStatus, params.approveStatus)
+    }
+  }
+
+  const normalizedReviewStatus =
+    typeof params.reviewStatus === 'string'
+      ? params.reviewStatus.trim().toUpperCase()
+      : ''
+  if (normalizedReviewStatus) {
+    q.andWhere(QualityAcceptanceForms.col.reviewStatus, normalizedReviewStatus)
+  }
+}
+
 export const getQualityAcceptanceFormsFactory =
   (deps: { db: Knex }) =>
   async (params: {
@@ -50,6 +96,7 @@ export const getQualityAcceptanceFormsFactory =
     sortBy?: QualityAcceptanceFormsSortField | null
     sortOrder?: SortOrder | null
     approveStatus?: string | null
+    reviewStatus?: string | null
   }) => {
     const limit = clamp(params.limit || 25, 1, 100)
     const { sortBy, sortOrder } = normalizeQualityAcceptanceFormsSort(params)
@@ -67,34 +114,7 @@ export const getQualityAcceptanceFormsFactory =
       .orderByRaw(`?? ${sortOrder}`, [idColumn])
       .limit(limit + 1)
 
-    if (params.search) {
-      q.andWhere((qb) => {
-        qb.whereILike(QualityAcceptanceForms.col.name, `%${params.search}%`)
-          .orWhereILike(QualityAcceptanceForms.col.code, `%${params.search}%`)
-          .orWhereILike(
-            QualityAcceptanceForms.col.inspectionLotNumber,
-            `%${params.search}%`
-          )
-          .orWhereILike(QualityAcceptanceForms.col.acceptancePart, `%${params.search}%`)
-          .orWhereILike(
-            QualityAcceptanceForms.col.acceptanceContent,
-            `%${params.search}%`
-          )
-      })
-    }
-
-    if (params.approveStatus) {
-      if (params.approveStatus === '__NULL__') {
-        q.andWhere((qb) => {
-          qb.whereNull(QualityAcceptanceForms.col.approveStatus).orWhere(
-            QualityAcceptanceForms.col.approveStatus,
-            ''
-          )
-        })
-      } else {
-        q.andWhere(QualityAcceptanceForms.col.approveStatus, params.approveStatus)
-      }
-    }
+    applyQualityAcceptanceFormFilters(q, params)
 
     if (params.cursor) {
       const separatorIndex = params.cursor.lastIndexOf('|')
@@ -181,38 +201,12 @@ export const countQualityAcceptanceFormsFactory =
     projectId: string
     search?: string | null
     approveStatus?: string | null
+    reviewStatus?: string | null
   }) => {
     const q = tables
       .forms(deps.db)
       .where(QualityAcceptanceForms.col.project_id, params.projectId)
-    if (params.search) {
-      q.andWhere((qb) => {
-        qb.whereILike(QualityAcceptanceForms.col.name, `%${params.search}%`)
-          .orWhereILike(QualityAcceptanceForms.col.code, `%${params.search}%`)
-          .orWhereILike(
-            QualityAcceptanceForms.col.inspectionLotNumber,
-            `%${params.search}%`
-          )
-          .orWhereILike(QualityAcceptanceForms.col.acceptancePart, `%${params.search}%`)
-          .orWhereILike(
-            QualityAcceptanceForms.col.acceptanceContent,
-            `%${params.search}%`
-          )
-      })
-    }
-
-    if (params.approveStatus) {
-      if (params.approveStatus === '__NULL__') {
-        q.andWhere((qb) => {
-          qb.whereNull(QualityAcceptanceForms.col.approveStatus).orWhere(
-            QualityAcceptanceForms.col.approveStatus,
-            ''
-          )
-        })
-      } else {
-        q.andWhere(QualityAcceptanceForms.col.approveStatus, params.approveStatus)
-      }
-    }
+    applyQualityAcceptanceFormFilters(q, params)
     const [res] = await q.count()
     return parseInt(String(res?.count || '0'))
   }

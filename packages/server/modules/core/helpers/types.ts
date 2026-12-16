@@ -200,6 +200,8 @@ export type QualityAcceptanceFormRecord = {
   >
   timeZone?: Nullable<string>
   approveStatus?: Nullable<string>
+  reviewStatus?: Nullable<string>
+  flowInstanceId?: Nullable<string>
   occupiedMeasurementId?: Nullable<string>
   createdAt: Date
   updatedAt: Date

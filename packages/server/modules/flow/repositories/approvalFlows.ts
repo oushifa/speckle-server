@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import {
   ApprovalFlowActions,
   ApprovalFlowBindings,
@@ -20,7 +21,10 @@ import type {
 import crs from 'crypto-random-string'
 import type { Knex } from 'knex'
 import { clamp } from 'lodash-es'
-import { normalizeCategory } from '@/modules/flow/helpers/category'
+import {
+  getCategorySearchValues,
+  normalizeCategory
+} from '@/modules/flow/helpers/category'
 
 const tables = {
   definitions: (db: Knex) =>
@@ -192,28 +196,7 @@ export const setApprovalFlowDefinitionActiveStateFactory =
       const category = (definition.triggerConfig as any)?.category
       if (category && definition.projectId) {
         const normalized = normalizeCategory(category)
-        let searchCategories: string[] = [normalized]
-        if (normalized === 'MODEL_REVIEW') {
-          searchCategories = ['MODEL_REVIEW', '模型审核', '模型', '模型管理']
-        } else if (normalized === 'SAFETY_MEASURE') {
-          searchCategories = ['SAFETY_MEASURE', '安全文明措施费', '安全文明措施']
-        } else if (normalized === 'BOQ_REVIEW') {
-          searchCategories = [
-            'BOQ_REVIEW',
-            '清单审核',
-            '清单变更',
-            '复核工程量',
-            '签证变更'
-          ]
-        } else if (normalized === 'MONTHLY_INSPECTION') {
-          searchCategories = [
-            'MONTHLY_INSPECTION',
-            '月度验工',
-            '表单',
-            '质量验收',
-            '验工计价'
-          ]
-        }
+        const searchCategories = getCategorySearchValues(normalized)
 
         await tables
           .definitions(deps.db)
@@ -255,28 +238,7 @@ export const setApprovalFlowDefinitionActiveStateFactory =
 export const getActiveApprovalFlowByCategoryFactory =
   (deps: { db: Knex }) => async (params: { projectId: string; category: string }) => {
     const normalized = normalizeCategory(params.category)
-    let searchCategories: string[] = [normalized]
-    if (normalized === 'MODEL_REVIEW') {
-      searchCategories = ['MODEL_REVIEW', '模型审核', '模型', '模型管理']
-    } else if (normalized === 'SAFETY_MEASURE') {
-      searchCategories = ['SAFETY_MEASURE', '安全文明措施费', '安全文明措施']
-    } else if (normalized === 'BOQ_REVIEW') {
-      searchCategories = [
-        'BOQ_REVIEW',
-        '清单审核',
-        '清单变更',
-        '复核工程量',
-        '签证变更'
-      ]
-    } else if (normalized === 'MONTHLY_INSPECTION') {
-      searchCategories = [
-        'MONTHLY_INSPECTION',
-        '月度验工',
-        '表单',
-        '质量验收',
-        '验工计价'
-      ]
-    }
+    const searchCategories = getCategorySearchValues(normalized)
 
     return await tables
       .definitions(deps.db)

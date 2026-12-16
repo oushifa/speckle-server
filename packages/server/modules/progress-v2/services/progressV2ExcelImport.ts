@@ -7,8 +7,11 @@ import {
 import {
   createProgressV2ActualRecordFactory,
   getProgressV2ActualRecordByIdFactory,
-  updateProgressV2ActualRecordFactory
+  normalizeActualProcedures,
+  updateProgressV2ActualRecordFactory,
+  type ProgressV2ActualProcedure
 } from '@/modules/progress-v2/repositories/progressV2ActualRecords'
+import cryptoRandomString from 'crypto-random-string'
 import type { Knex } from 'knex'
 import * as XLSXNamespace from 'xlsx'
 import type { WorkBook } from 'xlsx'
@@ -235,6 +238,137 @@ export const parseNullableExcelDate = (
       fieldName
     )
   }
+
+  throw new Error(`第 ${rowNumber} 行${fieldName}格式不正确: ${str}`)
+}
+
+const validateAndFormatDateTime = (
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  rowNumber: number,
+  fieldName: string
+): string => {
+  const datePart = validateAndFormatDate(year, month, day, rowNumber, fieldName)
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    throw new Error(`第 ${rowNumber} 行${fieldName}时间格式不正确`)
+  }
+  return `${datePart} ${String(hour).padStart(2, '0')}:${String(minute).padStart(
+    2,
+    '0'
+  )}`
+}
+
+export const parseNullableExcelDateTime = (
+  raw: unknown,
+  rowNumber: number,
+  fieldName = '时间'
+): string | null => {
+  if (raw === null || raw === undefined) return null
+
+  if (raw instanceof Date) {
+    if (Number.isNaN(raw.getTime())) {
+      throw new Error(`第 ${rowNumber} 行${fieldName}不是有效时间`)
+    }
+    return validateAndFormatDateTime(
+      raw.getFullYear(),
+      raw.getMonth() + 1,
+      raw.getDate(),
+      raw.getHours(),
+      raw.getMinutes(),
+      rowNumber,
+      fieldName
+    )
+  }
+
+  if (typeof raw === 'number') {
+    if (Number.isNaN(raw)) {
+      throw new Error(`第 ${rowNumber} 行${fieldName}不是有效数字`)
+    }
+    const excelDate = XLSX.SSF.parse_date_code(raw)
+    if (!excelDate || !excelDate.y) {
+      throw new Error(`第 ${rowNumber} 行${fieldName}格式不正确`)
+    }
+    return validateAndFormatDateTime(
+      excelDate.y,
+      excelDate.m,
+      excelDate.d,
+      excelDate.H ?? 0,
+      excelDate.M ?? 0,
+      rowNumber,
+      fieldName
+    )
+  }
+
+  const str = String(raw).trim()
+  if (!str) return null
+
+  // 纯数字 / 小数序列号（如 "46346.375"）
+  if (/^\d{4,6}(\.\d+)?$/.test(str)) {
+    const excelDate = XLSX.SSF.parse_date_code(Number(str))
+    if (excelDate && excelDate.y) {
+      return validateAndFormatDateTime(
+        excelDate.y,
+        excelDate.m,
+        excelDate.d,
+        excelDate.H ?? 0,
+        excelDate.M ?? 0,
+        rowNumber,
+        fieldName
+      )
+    }
+  }
+
+  // 分隔符带时间：YYYY-MM-DD HH:mm(:ss) 或 YYYY-MM-DDTHH:mm(:ss)
+  const mSepDt = str.match(
+    /^(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2})(?::\d{1,2})?)?$/
+  )
+  if (mSepDt) {
+    return validateAndFormatDateTime(
+      Number(mSepDt[1]),
+      Number(mSepDt[2]),
+      Number(mSepDt[3]),
+      mSepDt[4] ? Number(mSepDt[4]) : 0,
+      mSepDt[5] ? Number(mSepDt[5]) : 0,
+      rowNumber,
+      fieldName
+    )
+  }
+
+  // 中文日期时间（如 "2026年11月20日 09:30"）
+  const mCnDt = str.match(
+    /^(\d{4})年(\d{1,2})月(\d{1,2})日?(?:\s+(\d{1,2}):(\d{1,2})(?::\d{1,2})?)?$/
+  )
+  if (mCnDt) {
+    return validateAndFormatDateTime(
+      Number(mCnDt[1]),
+      Number(mCnDt[2]),
+      Number(mCnDt[3]),
+      mCnDt[4] ? Number(mCnDt[4]) : 0,
+      mCnDt[5] ? Number(mCnDt[5]) : 0,
+      rowNumber,
+      fieldName
+    )
+  }
+
+  // 回退标准 Date 解析或纯日期解析
+  const parsed = new Date(str)
+  if (!Number.isNaN(parsed.getTime())) {
+    return validateAndFormatDateTime(
+      parsed.getFullYear(),
+      parsed.getMonth() + 1,
+      parsed.getDate(),
+      parsed.getHours(),
+      parsed.getMinutes(),
+      rowNumber,
+      fieldName
+    )
+  }
+
+  const dateOnly = parseNullableExcelDate(raw, rowNumber, fieldName)
+  if (dateOnly) return `${dateOnly} 00:00`
 
   throw new Error(`第 ${rowNumber} 行${fieldName}格式不正确: ${str}`)
 }
@@ -544,6 +678,10 @@ type ImportActualRecordRow = {
   actualEndDate: string | null
   progressPercent: number | null
   componentCode: string | null
+  componentType: string | null
+  hasComponentTypeColumn: boolean
+  hasProcedureColumns: boolean
+  procedures: ProgressV2ActualProcedure[]
   reporter: string | null
   remark: string | null
 }
@@ -574,6 +712,7 @@ export const parseImportRows = (workbook: WorkBook): ParseImportRowsResult => {
     '构件编码',
     '构件编号'
   ])
+  const componentTypeIndex = findHeaderIndex(headerRow, ['构件类型'])
   const reportDateIndex = findHeaderIndex(headerRow, ['填报日期', '日期'])
   const planStartIndex = findHeaderIndex(headerRow, ['计划开始时间', '计划开始日期'])
   const planEndIndex = findHeaderIndex(headerRow, ['计划结束时间', '计划结束日期'])
@@ -584,14 +723,35 @@ export const parseImportRows = (workbook: WorkBook): ParseImportRowsResult => {
     '完成百分比',
     '进度'
   ])
+  const procNameIndex = findHeaderIndex(headerRow, ['工序名称', '工序'])
+  const procStartIndex = findHeaderIndex(headerRow, [
+    '工序实际开始时间',
+    '工序开始时间'
+  ])
+  const procEndIndex = findHeaderIndex(headerRow, [
+    '工序实际结束时间',
+    '工序实际完成时间',
+    '工序结束时间',
+    '工序完成时间'
+  ])
+  const procRemarkIndex = findHeaderIndex(headerRow, ['工序备注'])
   const reporterIndex = findHeaderIndex(headerRow, ['填报人', '上传人', '记录人'])
   const remarkIndex = findHeaderIndex(headerRow, ['备注', '备注说明'])
 
   if (taskNameIndex < 0) throw new Error('模板缺少必要列：任务名称')
   if (reportDateIndex < 0) throw new Error('模板缺少必要列：填报日期')
 
+  const hasComponentTypeColumn = componentTypeIndex >= 0
+  const hasProcedureColumns =
+    procNameIndex >= 0 ||
+    procStartIndex >= 0 ||
+    procEndIndex >= 0 ||
+    procRemarkIndex >= 0
+
   const rows: ImportActualRecordRow[] = []
   const parseErrors: Array<{ rowNumber: number; error: string }> = []
+  const byIdIndex = new Map<string, number>()
+  const byNaturalKeyIndex = new Map<string, number>()
 
   matrix.slice(1).forEach((row: Array<string | number | null>, index: number) => {
     const rowNumber = index + 2
@@ -604,11 +764,63 @@ export const parseImportRows = (workbook: WorkBook): ParseImportRowsResult => {
     if (!rowValues.some(Boolean)) return
 
     try {
-      const reportDate = parseExcelDate(
-        readCell(reportDateIndex),
+      const idRaw = normalizeCell(readCell(idIndex))
+      const rawTaskName = normalizeCell(readCell(taskNameIndex))
+      const rawReportDateCell = readCell(reportDateIndex)
+      const rawReportDateStr = normalizeCell(rawReportDateCell)
+      const rawComponentCode = normalizeNullableCell(readCell(componentCodeIndex))
+      const rawComponentType = normalizeNullableCell(readCell(componentTypeIndex))
+
+      const procName = normalizeCell(readCell(procNameIndex))
+      const procStartDate = parseNullableExcelDateTime(
+        readCell(procStartIndex),
         rowNumber,
-        '填报日期'
+        '工序实际开始时间'
       )
+      const procEndDate = parseNullableExcelDateTime(
+        readCell(procEndIndex),
+        rowNumber,
+        '工序实际结束时间'
+      )
+      const procRemark = normalizeNullableCell(readCell(procRemarkIndex))
+
+      const hasProcContent = Boolean(
+        procName || procStartDate || procEndDate || procRemark
+      )
+      if (hasProcContent && !procName) {
+        throw new Error(`第 ${rowNumber} 行填写了工序明细但缺少工序名称`)
+      }
+
+      const procItem: ProgressV2ActualProcedure | null = hasProcContent
+        ? {
+            id: cryptoRandomString({ length: 10 }),
+            procedureName: procName,
+            actualStartDate: procStartDate,
+            actualEndDate: procEndDate,
+            remark: procRemark
+          }
+        : null
+
+      // 场景 A：续行（主字段均留空，仅填了工序列）自动挂载到上一条记录
+      if (
+        !idRaw &&
+        !rawTaskName &&
+        !rawReportDateStr &&
+        !rawComponentCode &&
+        hasProcContent
+      ) {
+        const prevRow = rows[rows.length - 1]
+        if (!prevRow) {
+          throw new Error(`第 ${rowNumber} 行缺少任务名称与填报日期`)
+        }
+        if (procItem) prevRow.procedures.push(procItem)
+        if (!prevRow.componentType && rawComponentType) {
+          prevRow.componentType = rawComponentType
+        }
+        return
+      }
+
+      const reportDate = parseExcelDate(rawReportDateCell, rowNumber, '填报日期')
       const planStartDate = parseNullableExcelDate(
         readCell(planStartIndex),
         rowNumber,
@@ -640,21 +852,54 @@ export const parseImportRows = (workbook: WorkBook): ParseImportRowsResult => {
         progressPercent = Math.min(Math.max(Math.round(parsed), 0), 100)
       }
 
-      const idRaw = normalizeCell(readCell(idIndex))
+      const taskName = rawTaskName || `进度导入-${reportDate}`
+
+      // 场景 B：相同非空数据 ID 合并为同一条记录的多道工序
+      if (idRaw && byIdIndex.has(idRaw)) {
+        const existingRow = rows[byIdIndex.get(idRaw)!]
+        if (procItem) existingRow.procedures.push(procItem)
+        if (!existingRow.componentType && rawComponentType) {
+          existingRow.componentType = rawComponentType
+        }
+        return
+      }
+
+      // 场景 C：无数据 ID 时，同 任务名称 + 序号码 + 填报日期 且带工序内容时合并
+      const naturalKey = `${taskName}\u0000${rawComponentCode || ''}\u0000${reportDate}`
+      if (!idRaw && hasProcContent && byNaturalKeyIndex.has(naturalKey)) {
+        const existingRow = rows[byNaturalKeyIndex.get(naturalKey)!]
+        if (procItem) existingRow.procedures.push(procItem)
+        if (!existingRow.componentType && rawComponentType) {
+          existingRow.componentType = rawComponentType
+        }
+        return
+      }
+
+      const nextIndex = rows.length
       rows.push({
         rowNumber,
         id: idRaw || null,
-        taskName: normalizeCell(readCell(taskNameIndex)) || `进度导入-${reportDate}`,
+        taskName,
         reportDate,
         planStartDate,
         planEndDate,
         actualStartDate,
         actualEndDate,
         progressPercent,
-        componentCode: normalizeNullableCell(readCell(componentCodeIndex)),
+        componentCode: rawComponentCode,
+        componentType: rawComponentType,
+        hasComponentTypeColumn,
+        hasProcedureColumns,
+        procedures: procItem ? [procItem] : [],
         reporter: normalizeNullableCell(readCell(reporterIndex)),
         remark: normalizeNullableCell(readCell(remarkIndex))
       })
+
+      if (idRaw) {
+        byIdIndex.set(idRaw, nextIndex)
+      } else {
+        byNaturalKeyIndex.set(naturalKey, nextIndex)
+      }
     } catch (err) {
       parseErrors.push({
         rowNumber,
@@ -818,6 +1063,8 @@ export const importProgressV2ActualRecordsFromBuffer = async (params: {
               actualEndDate,
               progressPercent: row.progressPercent ?? undefined,
               componentCode: componentCodeValue,
+              componentType: row.hasComponentTypeColumn ? row.componentType : undefined,
+              procedures: row.hasProcedureColumns ? row.procedures : undefined,
               reporter: row.reporter,
               remark: row.remark,
               BIM,
@@ -836,6 +1083,8 @@ export const importProgressV2ActualRecordsFromBuffer = async (params: {
               actualEndDate,
               progressPercent: row.progressPercent ?? 0,
               componentCode: componentCodeValue,
+              componentType: row.componentType,
+              procedures: row.procedures,
               reporter: row.reporter,
               remark: row.remark,
               BIM,
@@ -900,11 +1149,16 @@ export const buildProgressV2ActualRecordsExportBuffer = async (
     '数据ID',
     '任务名称',
     '序号码',
+    '构件类型',
     '填报日期',
     '计划开始时间',
     '计划结束时间',
     '实际开始时间',
     '实际结束时间',
+    '工序名称',
+    '工序实际开始时间',
+    '工序实际结束时间',
+    '工序备注',
     '填报人',
     '备注'
   ]
@@ -916,18 +1170,37 @@ export const buildProgressV2ActualRecordsExportBuffer = async (
     return formatDateParts(d.getFullYear(), d.getMonth() + 1, d.getDate())
   }
 
-  const rows = records.map((r) => [
-    (r.id as string) || '',
-    (r.taskName as string) || '',
-    serializeBimCodes(r.BIM) || (r.componentCode as string) || '',
-    (r.reportDate as string) || '',
-    formatDate(r.planStartDate),
-    formatDate(r.planEndDate),
-    formatDate(r.actualStartDate),
-    formatDate(r.actualEndDate),
-    (r.reporter as string) || '',
-    (r.remark as string) || ''
-  ])
+  const rows: string[][] = []
+  for (const r of records) {
+    const basePrefix = [
+      (r.id as string) || '',
+      (r.taskName as string) || '',
+      serializeBimCodes(r.BIM) || (r.componentCode as string) || '',
+      (r.componentType as string) || '',
+      (r.reportDate as string) || '',
+      formatDate(r.planStartDate),
+      formatDate(r.planEndDate),
+      formatDate(r.actualStartDate),
+      formatDate(r.actualEndDate)
+    ]
+    const baseSuffix = [(r.reporter as string) || '', (r.remark as string) || '']
+    const procedures = normalizeActualProcedures(r.procedures)
+
+    if (!procedures.length) {
+      rows.push([...basePrefix, '', '', '', '', ...baseSuffix])
+    } else {
+      for (const proc of procedures) {
+        rows.push([
+          ...basePrefix,
+          proc.procedureName || '',
+          proc.actualStartDate || '',
+          proc.actualEndDate || '',
+          proc.remark || '',
+          ...baseSuffix
+        ])
+      }
+    }
+  }
 
   const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows])
   const workbook = XLSX.utils.book_new()

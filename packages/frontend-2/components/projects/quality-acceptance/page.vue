@@ -18,6 +18,25 @@
             <FormButton :icon-left="MagnifyingGlassIcon" color="outline" hide-text />
           </div>
           <FormSelectBase
+            v-model="selectedReviewStatusOption"
+            label="审核状态"
+            :show-label="false"
+            name="quality-acceptance-review-status"
+            placeholder="全部审核状态"
+            by="value"
+            :items="reviewStatusOptions"
+            :allow-unset="false"
+            class="min-w-[126px]"
+            size="base"
+          >
+            <template #something-selected="{ value }">
+              {{ Array.isArray(value) ? value[0]?.label : value?.label }}
+            </template>
+            <template #option="{ item }">
+              {{ item.label }}
+            </template>
+          </FormSelectBase>
+          <FormSelectBase
             v-model="selectedExportApproveStatus"
             label="导出状态"
             :show-label="false"
@@ -83,7 +102,7 @@
           :columns="columns"
           :items="paginatedItems"
           empty-message="暂无验收单"
-          class="flex-grow min-h-[12rem] max-h-[calc(100dvh_-_18rem)]"
+          class="quality-acceptance-table flex-grow min-h-[12rem] max-h-[calc(100dvh_-_18rem)]"
         >
           <template #name="{ item }">
             <span class="text-primary font-medium">{{ item.name || '-' }}</span>
@@ -120,9 +139,13 @@
           </template>
           <template #acceptancePart="{ item }">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-sm text-foreground">
+              <NuxtLink
+                :to="`/projects/${projectId}/quality-acceptance/${item.id}`"
+                class="text-sm text-primary font-medium hover:underline cursor-pointer text-left"
+                title="点击进入审核详情页"
+              >
                 {{ item.acceptancePart || '-' }}
-              </span>
+              </NuxtLink>
               <span
                 v-if="!item.boqItemId"
                 class="inline-flex items-center rounded border border-warning/40 bg-warning-lighter/50 px-1.5 py-0.5 text-xs text-warning-darker"
@@ -152,6 +175,32 @@
           <template #workVolume="{ item }">
             <span class="text-sm text-foreground">
               {{ formatWorkVolume(item.workVolume) }}
+            </span>
+          </template>
+          <template #reviewStatus="{ item }">
+            <div class="flex flex-col items-start gap-0.5">
+              <span
+                class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium border"
+                :class="getReviewStatusClass(item)"
+                :title="getReviewStatusTitle(item)"
+              >
+                {{ getReviewStatusText(item) }}
+              </span>
+              <span
+                v-if="item.reviewStatus === 'PENDING' && item.currentStepName"
+                class="text-[11px] text-foreground-2 truncate max-w-full"
+                :title="item.currentStepName"
+              >
+                {{ item.currentStepName }}
+              </span>
+            </div>
+          </template>
+          <template #currentHandlers="{ item }">
+            <span
+              class="text-sm text-foreground truncate block"
+              :title="item.currentHandlerNames?.join('、') || undefined"
+            >
+              {{ item.currentHandlerNames?.join('、') || '-' }}
             </span>
           </template>
           <template #approveStatus="{ item }">
@@ -234,7 +283,25 @@
                 <EyeIcon class="h-4 w-4" />
               </button>
               <button
-                v-if="hasFunctionalPerm('quality-check:edit')"
+                v-if="item.canApprove"
+                class="rounded p-1 text-primary transition-colors hover:text-primary-focus"
+                title="审核"
+                @click="onApproveItem(item)"
+              >
+                <ClipboardDocumentCheckIcon class="h-4 w-4" />
+              </button>
+              <button
+                v-if="item.canSubmit"
+                class="rounded p-1 text-success transition-colors hover:text-success-darker"
+                :title="item.reviewStatus === 'RETURNED' ? '重新提交审核' : '提交审核'"
+                @click="onSubmitItem(item)"
+              >
+                <PaperAirplaneIcon class="h-4 w-4" />
+              </button>
+              <button
+                v-if="
+                  hasFunctionalPerm('quality-check:edit') && item.canManageAttachments
+                "
                 class="rounded p-1 text-foreground-2 transition-colors hover:text-primary"
                 title="附件管理（附件 / 过程文件）"
                 @click="onManageAttachments(item)"
@@ -242,23 +309,23 @@
                 <PaperClipIcon class="h-4 w-4" />
               </button>
               <button
-                v-if="hasFunctionalPerm('quality-check:edit') && canEditItem(item)"
+                v-if="hasFunctionalPerm('quality-check:edit') && item.canEdit"
                 class="rounded p-1 text-primary transition-colors hover:text-primary-focus"
-                :title="!item.boqItemId ? '未关联清单，点击编辑关联' : '编辑'"
+                :title="
+                  !item.boqItemId
+                    ? '未关联清单，点击编辑关联'
+                    : item.reviewStatus === 'APPROVED'
+                    ? '编辑（管理员模式）'
+                    : '编辑'
+                "
                 @click="onEditItem(item)"
               >
                 <PencilSquareIcon class="h-4 w-4" />
               </button>
               <button
-                v-if="hasFunctionalPerm('quality-check:delete')"
-                class="rounded p-1 transition-colors"
-                :class="
-                  canDeleteItem(item)
-                    ? 'text-danger hover:text-danger-darker'
-                    : 'text-foreground-3 cursor-not-allowed'
-                "
+                v-if="hasFunctionalPerm('quality-check:delete') && item.canDelete"
+                class="rounded p-1 text-danger transition-colors hover:text-danger-darker"
                 title="删除"
-                :disabled="!canDeleteItem(item)"
                 @click="onDeleteItem(item)"
               >
                 <TrashIcon class="h-4 w-4" />
@@ -312,14 +379,79 @@
     <ProjectsQualityAcceptanceCreateDialog
       v-model:open="createDialogOpen"
       :project-id="projectId"
+      :mode="dialogMode"
+      :detail="detailData"
       :loading="createFormLoading || updateFormLoading || updateFormAttachmentsLoading"
+      :action-loading="
+        submittingFormLoading || approvingFormLoading || returningFormLoading
+      "
       :initial-data="editingInitialData"
       :initial-attachments="editingItem?.attachments || []"
       :initial-process-attachments="editingItem?.processAttachments || []"
       :readonly="isDialogReadonly"
       :business-fields-locked="isBusinessFieldsLocked"
-      @submit="createAcceptanceItem"
+      @submit="handleSaveDraft"
+      @save-draft="handleSaveDraft"
+      @save-and-submit="handleSaveAndSubmit"
+      @approve="handleApproveFromDialog"
+      @return="handleReturnFromDialog"
     />
+    <CommonConfirmDialog
+      v-model:open="submitConfirmOpen"
+      :title="
+        submitTargetItem?.reviewStatus === 'RETURNED'
+          ? '确认重新提交审核吗？'
+          : '确认提交审核吗？'
+      "
+      confirm-text="确认提交"
+      :loading="submittingFormLoading"
+      :close-on-confirm="false"
+      @confirm="executeSubmitItem"
+    >
+      <div v-if="submitTargetItem" class="text-sm text-foreground-2 py-2 space-y-1.5">
+        <div>
+          检验批编号：
+          <span class="font-medium text-foreground">
+            {{ submitTargetItem.inspectionLotNumber || '-' }}
+          </span>
+        </div>
+        <div>
+          区域部位：
+          <span class="font-medium text-foreground">
+            {{ submitTargetItem.acceptancePart || '-' }}
+          </span>
+        </div>
+        <div class="text-xs text-foreground-3 pt-1">
+          提交后将进入审批流程，审批期间表单内容将锁定为只读。
+        </div>
+      </div>
+    </CommonConfirmDialog>
+    <CommonConfirmDialog
+      v-model:open="deleteConfirmOpen"
+      title="确认删除质量验收单吗？"
+      confirm-text="确认删除"
+      :loading="deleteFormLoading"
+      :close-on-confirm="false"
+      @confirm="executeDeleteItem"
+    >
+      <div v-if="deleteTargetItem" class="text-sm text-foreground-2 py-2 space-y-1.5">
+        <div>
+          检验批编号：
+          <span class="font-medium text-foreground">
+            {{ deleteTargetItem.inspectionLotNumber || '-' }}
+          </span>
+        </div>
+        <div>
+          区域部位：
+          <span class="font-medium text-foreground">
+            {{ deleteTargetItem.acceptancePart || '-' }}
+          </span>
+        </div>
+        <div class="text-xs text-foreground-3 pt-1">
+          删除后将无法恢复，确认要删除该质量验收单吗？
+        </div>
+      </div>
+    </CommonConfirmDialog>
     <ProjectsQualityAcceptanceAttachmentsEditDialog
       v-model:open="manageAttachmentsOpen"
       :project-id="projectId"
@@ -424,14 +556,15 @@ import {
   BarsArrowDownIcon,
   BarsArrowUpIcon,
   ChevronUpDownIcon,
+  ClipboardDocumentCheckIcon,
   EyeIcon,
   MagnifyingGlassIcon,
+  PaperAirplaneIcon,
   PaperClipIcon,
   PencilSquareIcon,
   PlusIcon,
   TrashIcon
 } from '@heroicons/vue/24/outline'
-import { useMutation } from '@vue/apollo-composable'
 import { useDebounceFn } from '@vueuse/core'
 import { ensureError } from '@speckle/shared'
 import type { Nullable } from '@speckle/shared'
@@ -440,26 +573,12 @@ import { Download, Paperclip } from 'lucide-vue-next'
 import type {
   QualityAcceptanceAttachment,
   QualityAcceptanceCreateInput,
-  QualityAcceptanceForm
+  QualityAcceptanceForm,
+  QualityAcceptanceFormDetail,
+  QualityAcceptanceReviewStatus
 } from './types'
 import { getBimSerialCodes } from './types'
-import {
-  createQualityAcceptanceFormMutation,
-  deleteQualityAcceptanceFormMutation,
-  updateQualityAcceptanceFormAttachmentsMutation,
-  updateQualityAcceptanceFormMutation
-} from '~/lib/projects/graphql/mutations'
-import type {
-  CreateQualityAcceptanceFormInput,
-  ProjectQualityAcceptanceFormsQuery,
-  UpdateQualityAcceptanceFormAttachmentsInput,
-  UpdateQualityAcceptanceFormInput
-} from '~/lib/common/generated/gql/graphql'
 import { ToastNotificationType, useGlobalToast } from '~/lib/common/composables/toast'
-import {
-  convertThrowIntoFetchResult,
-  getFirstErrorMessage
-} from '~~/lib/common/helpers/graphql'
 import { useCustomPermissions } from '~~/lib/auth/composables/customPermissions'
 import { prettyFileSize } from '~/lib/core/helpers/file'
 import { useFileDownload } from '~/lib/core/composables/fileUpload'
@@ -472,6 +591,7 @@ type AcceptanceRow = QualityAcceptanceForm & {
 }
 
 const route = useRoute()
+const router = useRouter()
 const { hasFunctionalPerm } = useCustomPermissions()
 const { apiOrigin } = useRuntimeConfig().public
 const projectId = computed(() => {
@@ -486,6 +606,7 @@ const qualityAcceptanceImportInputRef = ref<HTMLInputElement | null>(null)
 const exportingExcel = ref(false)
 const importingExcel = ref(false)
 const exportApproveStatus = ref('')
+const selectedReviewStatus = ref('')
 const NULL_APPROVE_STATUS_FILTER = '__NULL__'
 
 const updateDebouncedSearch = useDebounceFn((query: string) => {
@@ -512,9 +633,28 @@ const columns = [
   { id: 'attachments', header: '附件', classes: 'col-span-1' },
   { id: 'processAttachments', header: '过程文件', classes: 'col-span-1' },
   { id: 'associationStatus', header: '关联状态', classes: 'col-span-1 text-sm' },
+  { id: 'reviewStatus', header: '审核状态', classes: 'col-span-1 text-sm' },
+  { id: 'currentHandlers', header: '当前处理人', classes: 'col-span-1 text-sm' },
   { id: 'approveStatus', header: '月度验工', classes: 'col-span-1 text-sm' },
-  { id: 'actions', header: '操作', classes: 'col-span-1 text-right text-sm' }
+  { id: 'actions', header: '操作', classes: 'col-span-2 text-right text-sm' }
 ]
+
+const reviewStatusOptions = [
+  { value: '', label: '全部审核状态' },
+  { value: 'DRAFT', label: '草稿' },
+  { value: 'PENDING', label: '审核中' },
+  { value: 'RETURNED', label: '已回退' },
+  { value: 'APPROVED', label: '已办结' }
+]
+
+const selectedReviewStatusOption = computed({
+  get: () =>
+    reviewStatusOptions.find((option) => option.value === selectedReviewStatus.value) ||
+    reviewStatusOptions[0],
+  set: (option: { value: string; label: string } | undefined) => {
+    selectedReviewStatus.value = option?.value || ''
+  }
+})
 
 const approveStatusOptions = [
   { value: '', label: '全部状态' },
@@ -568,10 +708,17 @@ const toggleActualFinishDateSort = () => {
 }
 const createDialogOpen = ref(false)
 const editingItem = ref<AcceptanceRow | null>(null)
-const dialogMode = ref<'create' | 'edit' | 'view'>('create')
-// 附件管理弹窗（单独增删附件/过程文件，不受查验状态与月度验工占用限制）
+const detailData = ref<QualityAcceptanceFormDetail | null>(null)
+const dialogMode = ref<'create' | 'edit' | 'view' | 'approve'>('create')
+// 附件管理弹窗（单独增删附件/过程文件）
 const manageAttachmentsOpen = ref(false)
 const manageAttachmentsItem = ref<AcceptanceRow | null>(null)
+// 二次确认弹窗状态
+const submitConfirmOpen = ref(false)
+const submitTargetItem = ref<AcceptanceRow | null>(null)
+const deleteConfirmOpen = ref(false)
+const deleteTargetItem = ref<AcceptanceRow | null>(null)
+
 const attachmentsDialogOpen = ref(false)
 const attachmentsDialogLoading = ref(false)
 const attachmentsDialogError = ref<Nullable<Error>>(null)
@@ -587,6 +734,16 @@ const formsResult = ref<any>(null)
 const formsLoading = ref(false)
 let loadFormsRequestId = 0
 
+// REST 写操作加载状态
+const createFormLoading = ref(false)
+const updateFormLoading = ref(false)
+const updateFormAttachmentsLoading = ref(false)
+const deleteFormLoading = ref(false)
+const submittingFormLoading = ref(false)
+const approvingFormLoading = ref(false)
+const returningFormLoading = ref(false)
+const detailLoading = ref(false)
+
 const loadFormsData = async () => {
   if (!projectId.value) return
   const requestId = ++loadFormsRequestId
@@ -601,7 +758,8 @@ const loadFormsData = async () => {
           limit: pageSize.value,
           sortBy: sortBy.value,
           sortOrder: sortOrder.value,
-          approveStatus: exportApproveStatus.value || undefined
+          approveStatus: exportApproveStatus.value || undefined,
+          reviewStatus: selectedReviewStatus.value || undefined
         }
       }
     )
@@ -627,34 +785,18 @@ watch(
     pageSize,
     sortBy,
     sortOrder,
-    exportApproveStatus
+    exportApproveStatus,
+    selectedReviewStatus
   ],
   () => {
     void loadFormsData()
   },
   { immediate: true }
 )
-const { mutate: createFormMutate, loading: createFormLoading } = useMutation(
-  createQualityAcceptanceFormMutation
-)
-const { mutate: deleteFormMutate, loading: deleteFormLoading } = useMutation(
-  deleteQualityAcceptanceFormMutation
-)
-const { mutate: updateFormMutate, loading: updateFormLoading } = useMutation(
-  updateQualityAcceptanceFormMutation
-)
-const { mutate: updateFormAttachmentsMutate, loading: updateFormAttachmentsLoading } =
-  useMutation(updateQualityAcceptanceFormAttachmentsMutation)
 
-type QualityAcceptanceFormNode = NonNullable<
-  NonNullable<
-    NonNullable<ProjectQualityAcceptanceFormsQuery['project']>['qualityAcceptanceForms']
-  >['items'][number]
->
-
-/** REST 列表已把 blob id 展开成 BlobMetadata，这里统一转成前端附件结构 */
+/** REST 列表/详情已把 blob id 展开成 BlobMetadata，这里统一转成前端附件结构 */
 const mapAttachmentBlobs = (
-  blobs: QualityAcceptanceFormNode['attachments'] | null | undefined
+  blobs: any[] | null | undefined
 ): QualityAcceptanceAttachment[] =>
   (blobs || []).flatMap((attachment) =>
     attachment
@@ -669,57 +811,141 @@ const mapAttachmentBlobs = (
       : []
   )
 
+const toTimestamp = (val: unknown): number => {
+  if (typeof val === 'number' && !Number.isNaN(val)) return val
+  if (!val) return 0
+  const parsed = new Date(String(val)).getTime()
+  return Number.isNaN(parsed) ? 0 : parsed
+}
+
+const normalizeReviewStatus = (status: unknown): QualityAcceptanceReviewStatus => {
+  const upper = String(status || '')
+    .trim()
+    .toUpperCase()
+  if (
+    upper === 'DRAFT' ||
+    upper === 'PENDING' ||
+    upper === 'RETURNED' ||
+    upper === 'APPROVED'
+  ) {
+    return upper
+  }
+  return 'DRAFT'
+}
+
+const normalizeFormItem = (item: any): QualityAcceptanceForm => {
+  const bimRaw = (
+    item as unknown as {
+      BIM?: Array<{
+        modelId?: string | null
+        bimIds?: Array<string | null> | null
+        applicationIds?: string[] | null
+      }> | null
+    }
+  ).BIM
+  const currentHandlers = Array.isArray(item.currentHandlers)
+    ? item.currentHandlers
+        .filter((h: any) => h && (h.id || h.name))
+        .map((h: any) => ({
+          id: String(h.id || ''),
+          name: String(h.name || h.id || '')
+        }))
+    : []
+  const currentHandlerNames = Array.isArray(item.currentHandlerNames)
+    ? item.currentHandlerNames.filter(
+        (n: unknown): n is string => typeof n === 'string' && Boolean(n)
+      )
+    : currentHandlers.map((h: { name: string }) => h.name).filter(Boolean)
+
+  return {
+    id: item.id,
+    name: item.name || '',
+    boqItemId: item.boqItemId || '',
+    code: item.code || '',
+    inspectionLotNumber: item.inspectionLotNumber || '',
+    acceptancePart: item.acceptancePart || '',
+    acceptanceContent: item.acceptanceContent || '',
+    actualStartDate: Number(item.actualStartDate || 0),
+    actualFinishDate: Number(item.actualFinishDate || 0),
+    inspector:
+      item.inspector?.id ||
+      item.inspectorId ||
+      (typeof item.inspector === 'string' ? item.inspector : ''),
+    attachments: mapAttachmentBlobs(item.attachments),
+    processAttachments: mapAttachmentBlobs(item.processAttachments),
+    creator:
+      item.creator?.name ||
+      item.creator?.id ||
+      item.creatorId ||
+      (typeof item.creator === 'string' ? item.creator : ''),
+    creatorId: item.creatorId || item.creator?.id || null,
+    workVolume: Number(item.workVolume || 0),
+    unit: item.unit || '',
+    BIM: bimRaw
+      ? bimRaw.map((entry) => ({
+          modelId: entry.modelId || '',
+          bimIds: entry.bimIds || [],
+          applicationIds: entry.applicationIds || []
+        }))
+      : item.BIMelement
+      ? [
+          {
+            modelId: '',
+            bimIds: item.BIMelement,
+            applicationIds: []
+          }
+        ]
+      : null,
+    timeZone: item.timeZone || '',
+    approveStatus: item.approveStatus || null,
+    occupiedMeasurementId: item.occupiedMeasurementId || null,
+    reviewStatus: normalizeReviewStatus(item.reviewStatus),
+    flowInstanceId: item.flowInstanceId || null,
+    bindingId: item.bindingId || null,
+    currentStepName: item.currentStepName || null,
+    currentHandlers,
+    currentHandlerNames,
+    lastReturnComment: item.lastReturnComment || null,
+    canEdit: Boolean(item.canEdit),
+    canManageAttachments: Boolean(item.canManageAttachments),
+    canSubmit: Boolean(item.canSubmit),
+    canApprove: Boolean(item.canApprove),
+    canDelete: Boolean(item.canDelete),
+    isAdmin: Boolean(item.isAdmin),
+    createdAt: toTimestamp(item.createdAt),
+    updatedAt: toTimestamp(item.updatedAt)
+  }
+}
+
+const normalizeFormDetailPayload = (raw: any): QualityAcceptanceFormDetail => {
+  const base =
+    raw?.form && !raw?.id
+      ? raw.form
+      : raw?.record && !raw?.id
+      ? raw.record
+      : raw?.item && !raw?.id
+      ? raw.item
+      : raw || {}
+  const form = normalizeFormItem(base)
+  return {
+    ...form,
+    steps: Array.isArray(raw?.steps)
+      ? raw.steps
+      : Array.isArray(base?.steps)
+      ? base.steps
+      : [],
+    actions: Array.isArray(raw?.actions)
+      ? raw.actions
+      : Array.isArray(base?.actions)
+      ? base.actions
+      : []
+  }
+}
+
 const acceptanceForms = computed<QualityAcceptanceForm[]>(() =>
   (formsResult.value?.items || [])
     .filter((item: any): item is any => !!item)
-    .map((item: any) => {
-      const bimRaw = (
-        item as unknown as {
-          BIM?: Array<{
-            modelId?: string | null
-            bimIds?: Array<string | null> | null
-            applicationIds?: string[] | null
-          }> | null
-        }
-      ).BIM
-      return {
-        id: item.id,
-        name: item.name || '',
-        boqItemId: item.boqItemId || '',
-        code: item.code || '',
-        inspectionLotNumber: item.inspectionLotNumber || '',
-        acceptancePart: item.acceptancePart || '',
-        acceptanceContent: item.acceptanceContent || '',
-        actualStartDate: Number(item.actualStartDate || 0),
-        actualFinishDate: Number(item.actualFinishDate || 0),
-        inspector: item.inspector?.id || item.inspectorId || '',
-        attachments: mapAttachmentBlobs(item.attachments),
-        processAttachments: mapAttachmentBlobs(item.processAttachments),
-        creator: item.creator?.name || item.creator?.id || item.creatorId || '',
-        workVolume: Number(item.workVolume || 0),
-        unit: item.unit || '',
-        BIM: bimRaw
-          ? bimRaw.map((entry) => ({
-              modelId: entry.modelId || '',
-              bimIds: entry.bimIds || [],
-              applicationIds: entry.applicationIds || []
-            }))
-          : item.BIMelement
-          ? [
-              {
-                modelId: '',
-                bimIds: item.BIMelement,
-                applicationIds: []
-              }
-            ]
-          : null,
-        timeZone: item.timeZone || '',
-        approveStatus: item.approveStatus || null,
-        occupiedMeasurementId: item.occupiedMeasurementId || null,
-        createdAt: new Date(item.createdAt).getTime(),
-        updatedAt: new Date(item.updatedAt).getTime()
-      }
-    })
+    .map((item: any) => normalizeFormItem(item))
 )
 const totalCount = computed(() => formsResult.value?.totalCount || 0)
 const nextCursor = computed(() => formsResult.value?.cursor || null)
@@ -745,13 +971,18 @@ const hasValidBimAssociation = (BIM: QualityAcceptanceForm['BIM']): boolean => {
 const canViewAssociation = (item: AcceptanceRow): boolean =>
   hasValidBimAssociation(item.BIM)
 
+const toAcceptanceRow = (
+  item: QualityAcceptanceForm,
+  inspectorName?: string
+): AcceptanceRow => ({
+  ...item,
+  associationStatus: hasValidBimAssociation(item.BIM) ? '已关联' : '未关联',
+  inspectorName: inspectorName || inspectorNameMap.value.get(item.id) || '-',
+  serialCodes: getBimSerialCodes(item.BIM)
+})
+
 const tableItems = computed<AcceptanceRow[]>(() =>
-  acceptanceForms.value.map((item) => ({
-    ...item,
-    associationStatus: hasValidBimAssociation(item.BIM) ? '已关联' : '未关联',
-    inspectorName: inspectorNameMap.value.get(item.id) || '-',
-    serialCodes: getBimSerialCodes(item.BIM)
-  }))
+  acceptanceForms.value.map((item) => toAcceptanceRow(item))
 )
 const notify = (title: string, type: ToastNotificationType, description?: string) => {
   triggerNotification({
@@ -797,7 +1028,15 @@ const endItemIndex = computed(() =>
 )
 
 watch(
-  [projectId, debouncedSearchQuery, pageSize, sortBy, sortOrder, exportApproveStatus],
+  [
+    projectId,
+    debouncedSearchQuery,
+    pageSize,
+    sortBy,
+    sortOrder,
+    exportApproveStatus,
+    selectedReviewStatus
+  ],
   () => {
     currentPage.value = 1
     pageCursors.value = { 1: null }
@@ -935,25 +1174,45 @@ const attachmentDialogButtons = computed((): LayoutDialogButton[] | undefined =>
   ]
 })
 
-// 查验中 / 已查验的质量验收单主体业务字段锁定只读，但支持维护上传附件
-const LOCKED_ACCEPTANCE_APPROVE_STATUSES = ['PENDING', 'APPROVED', 'START', 'IN_REVIEW']
-const normalizeApproveStatus = (status?: string | null) =>
-  (status || '').trim().toUpperCase()
-const isAcceptanceStatusLocked = (item: AcceptanceRow) =>
-  LOCKED_ACCEPTANCE_APPROVE_STATUSES.includes(
-    normalizeApproveStatus(item.approveStatus)
-  )
-const isAcceptanceLocked = (item: AcceptanceRow) =>
-  isAcceptanceStatusLocked(item) || !!item.occupiedMeasurementId
-// 未查验与空状态可编辑全部内容；查验中与已查验同样支持点击编辑维护附件
-const canEditItem = (_item: AcceptanceRow) => true
+// 审核状态展示 helpers
+const getReviewStatusText = (item: AcceptanceRow) => {
+  switch (item.reviewStatus) {
+    case 'DRAFT':
+      return '草稿'
+    case 'PENDING':
+      return '审核中'
+    case 'RETURNED':
+      return '已回退'
+    case 'APPROVED':
+      return '已办结'
+    default:
+      return '草稿'
+  }
+}
 
-const canDeleteItem = (item: AcceptanceRow) => {
-  const status = (item.approveStatus || '').toUpperCase()
-  return (
-    (status === 'REJECTED' || status === 'CANCELED' || !status) &&
-    !item.occupiedMeasurementId
-  )
+const getReviewStatusClass = (item: AcceptanceRow) => {
+  switch (item.reviewStatus) {
+    case 'DRAFT':
+      return 'bg-slate-100 text-slate-600 border-slate-200'
+    case 'PENDING':
+      return 'bg-blue-50 text-blue-700 border-blue-200'
+    case 'RETURNED':
+      return 'bg-orange-50 text-orange-700 border-orange-200'
+    case 'APPROVED':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    default:
+      return 'bg-slate-100 text-slate-600 border-slate-200'
+  }
+}
+
+const getReviewStatusTitle = (item: AcceptanceRow) => {
+  if (item.reviewStatus === 'RETURNED' && item.lastReturnComment) {
+    return `退回原因：${item.lastReturnComment}`
+  }
+  if (item.reviewStatus === 'PENDING' && item.currentStepName) {
+    return `当前节点：${item.currentStepName}`
+  }
+  return getReviewStatusText(item)
 }
 
 const selectedAssociationModelIds = computed(() => {
@@ -985,26 +1244,186 @@ const onAssociationStatusClick = (item: AcceptanceRow) => {
   associatedModelDrawerOpen.value = true
 }
 
+const getRestErrorMessage = (error: unknown) => {
+  const fetchError = error as
+    | (Error & {
+        data?: {
+          error?: string
+          message?: string
+          errors?: Array<{ message?: string }>
+        }
+        statusMessage?: string
+      })
+    | null
+
+  const serverMessage =
+    fetchError?.data?.error ||
+    fetchError?.data?.message ||
+    fetchError?.data?.errors?.[0]?.message ||
+    fetchError?.statusMessage
+
+  if (typeof serverMessage === 'string' && serverMessage.trim().length) {
+    return serverMessage.trim()
+  }
+
+  return error instanceof Error ? error.message : String(error)
+}
+
+let fetchDetailRequestSeq = 0
+
+const fetchFormDetail = async (
+  formId: string
+): Promise<QualityAcceptanceFormDetail> => {
+  const res = await $fetch<any>(
+    `${apiOrigin}/api/v1/projects/${
+      projectId.value
+    }/quality-acceptance/forms/${encodeURIComponent(formId)}`
+  )
+  return normalizeFormDetailPayload(res)
+}
+
+const openDialogWithDetail = async (
+  formId: string,
+  targetMode?: 'view' | 'edit' | 'approve'
+) => {
+  if (!projectId.value || !formId) return
+  const seq = ++fetchDetailRequestSeq
+  detailLoading.value = true
+  try {
+    const detail = await fetchFormDetail(formId)
+    if (seq !== fetchDetailRequestSeq) return
+
+    const resolvedMode =
+      targetMode ||
+      (detail.canApprove
+        ? 'approve'
+        : detail.canEdit && detail.reviewStatus !== 'APPROVED'
+        ? 'edit'
+        : 'view')
+
+    detailData.value = detail
+    editingItem.value = toAcceptanceRow(detail)
+    dialogMode.value = resolvedMode
+    createDialogOpen.value = true
+  } catch (error) {
+    if (seq !== fetchDetailRequestSeq) return
+    notify(
+      '获取验收单详情失败',
+      ToastNotificationType.Danger,
+      getRestErrorMessage(error)
+    )
+  } finally {
+    if (seq === fetchDetailRequestSeq) {
+      detailLoading.value = false
+    }
+  }
+}
+
+const routeFormId = computed(() => {
+  const raw = route.query.formId
+  if (Array.isArray(raw)) return (raw[0] || '').trim()
+  return typeof raw === 'string' ? raw.trim() : ''
+})
+
+watch(
+  [projectId, routeFormId],
+  ([pid, formId]) => {
+    if (!pid || !formId) return
+    void router.replace(`/projects/${pid}/quality-acceptance/${formId}`)
+  },
+  { immediate: true }
+)
+
+watch(createDialogOpen, (isOpen, wasOpen) => {
+  if (isOpen || !wasOpen) return
+  detailData.value = null
+  editingItem.value = null
+  if (route.query.formId || route.query.instanceId) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.formId
+    delete nextQuery.instanceId
+    void router.replace({ query: nextQuery })
+  }
+})
+
 const onEditItem = (item: AcceptanceRow) => {
-  if (!canEditItem(item)) return
-  dialogMode.value = 'edit'
-  editingItem.value = item
-  createDialogOpen.value = true
+  if (!hasFunctionalPerm('quality-check:edit') || !item.canEdit) return
+  void openDialogWithDetail(item.id, 'edit')
 }
 
 const onViewItem = (item: AcceptanceRow) => {
-  dialogMode.value = 'view'
-  editingItem.value = item
-  createDialogOpen.value = true
+  if (!projectId.value) return
+  void navigateTo(`/projects/${projectId.value}/quality-acceptance/${item.id}`)
 }
 
-const onDeleteItem = async (item: AcceptanceRow) => {
-  if (!canDeleteItem(item)) return
-  await removeAcceptanceItem(item.id)
+const onApproveItem = (item: AcceptanceRow) => {
+  if (!item.canApprove || !projectId.value) return
+  void navigateTo(`/projects/${projectId.value}/quality-acceptance/${item.id}`)
+}
+
+const onSubmitItem = (item: AcceptanceRow) => {
+  if (!item.canSubmit) return
+  submitTargetItem.value = item
+  submitConfirmOpen.value = true
+}
+
+const executeSubmitItem = async () => {
+  const target = submitTargetItem.value
+  if (!projectId.value || !target || submittingFormLoading.value) return
+  submittingFormLoading.value = true
+  try {
+    await $fetch(
+      `${apiOrigin}/api/v1/projects/${
+        projectId.value
+      }/quality-acceptance/forms/${encodeURIComponent(target.id)}/submit`,
+      {
+        method: 'POST',
+        body: {}
+      }
+    )
+    submitConfirmOpen.value = false
+    submitTargetItem.value = null
+    notify('提交审核成功', ToastNotificationType.Success)
+    await formsRefetch()
+  } catch (error) {
+    notify('提交审核失败', ToastNotificationType.Danger, getRestErrorMessage(error))
+  } finally {
+    submittingFormLoading.value = false
+  }
+}
+
+const onDeleteItem = (item: AcceptanceRow) => {
+  if (!hasFunctionalPerm('quality-check:delete') || !item.canDelete) return
+  deleteTargetItem.value = item
+  deleteConfirmOpen.value = true
+}
+
+const executeDeleteItem = async () => {
+  const target = deleteTargetItem.value
+  if (!projectId.value || !target || deleteFormLoading.value) return
+  deleteFormLoading.value = true
+  try {
+    await $fetch(
+      `${apiOrigin}/api/v1/projects/${
+        projectId.value
+      }/quality-acceptance/forms/${encodeURIComponent(target.id)}`,
+      {
+        method: 'DELETE'
+      }
+    )
+    deleteConfirmOpen.value = false
+    deleteTargetItem.value = null
+    notify('删除成功', ToastNotificationType.Success)
+    await formsRefetch()
+  } catch (error) {
+    notify('删除失败', ToastNotificationType.Danger, getRestErrorMessage(error))
+  } finally {
+    deleteFormLoading.value = false
+  }
 }
 
 const onManageAttachments = (item: AcceptanceRow) => {
-  if (!hasFunctionalPerm('quality-check:edit')) return
+  if (!hasFunctionalPerm('quality-check:edit') || !item.canManageAttachments) return
   manageAttachmentsItem.value = item
   manageAttachmentsOpen.value = true
 }
@@ -1014,43 +1433,44 @@ const saveAttachments = async (payload: {
   processAttachments: string[]
 }) => {
   const item = manageAttachmentsItem.value
-  if (!projectId.value || !item) return
+  if (!projectId.value || !item || updateFormAttachmentsLoading.value) return
 
-  const result = await updateFormAttachmentsMutate({
-    input: {
-      projectId: projectId.value,
-      id: item.id,
-      attachments: payload.attachments,
-      processAttachments: payload.processAttachments
-    } as UpdateQualityAcceptanceFormAttachmentsInput
-  }).catch(convertThrowIntoFetchResult)
-
-  if (result?.errors?.length) {
-    notify(
-      '附件保存失败',
-      ToastNotificationType.Danger,
-      getFirstErrorMessage(result.errors)
+  updateFormAttachmentsLoading.value = true
+  try {
+    await $fetch(
+      `${apiOrigin}/api/v1/projects/${
+        projectId.value
+      }/quality-acceptance/forms/${encodeURIComponent(item.id)}/attachments`,
+      {
+        method: 'PUT',
+        body: {
+          attachments: payload.attachments,
+          processAttachments: payload.processAttachments
+        }
+      }
     )
-    return
+    notify('附件保存成功', ToastNotificationType.Success)
+    manageAttachmentsOpen.value = false
+    manageAttachmentsItem.value = null
+    await formsRefetch()
+  } catch (error) {
+    notify('附件保存失败', ToastNotificationType.Danger, getRestErrorMessage(error))
+  } finally {
+    updateFormAttachmentsLoading.value = false
   }
-
-  manageAttachmentsOpen.value = false
-  manageAttachmentsItem.value = null
-  await formsRefetch()
 }
 
-const isDialogReadonly = computed(() => dialogMode.value === 'view')
-const isBusinessFieldsLocked = computed(() => {
-  if (dialogMode.value === 'view') return true
-  if (dialogMode.value === 'edit' && editingItem.value) {
-    return isAcceptanceStatusLocked(editingItem.value)
-  }
-  return false
-})
+const isDialogReadonly = computed(
+  () => dialogMode.value === 'view' || dialogMode.value === 'approve'
+)
+const isBusinessFieldsLocked = computed(
+  () => dialogMode.value === 'view' || dialogMode.value === 'approve'
+)
 
 const onAdd = () => {
   dialogMode.value = 'create'
   editingItem.value = null
+  detailData.value = null
   createDialogOpen.value = true
 }
 
@@ -1068,6 +1488,7 @@ const handleExportExcel = async () => {
       {
         query: {
           approveStatus: exportApproveStatus.value || undefined,
+          reviewStatus: selectedReviewStatus.value || undefined,
           search: debouncedSearchQuery.value || undefined
         },
         responseType: 'blob'
@@ -1087,29 +1508,11 @@ const handleExportExcel = async () => {
     URL.revokeObjectURL(url)
     notify('质量验收导出成功', ToastNotificationType.Success)
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = getRestErrorMessage(error)
     notify('质量验收导出失败', ToastNotificationType.Danger, message)
   } finally {
     exportingExcel.value = false
   }
-}
-
-const getRestErrorMessage = (error: unknown) => {
-  const fetchError = error as
-    | (Error & {
-        data?: { error?: string; message?: string }
-        statusMessage?: string
-      })
-    | null
-
-  const serverMessage =
-    fetchError?.data?.error || fetchError?.data?.message || fetchError?.statusMessage
-
-  if (typeof serverMessage === 'string' && serverMessage.trim().length) {
-    return serverMessage.trim()
-  }
-
-  return error instanceof Error ? error.message : String(error)
 }
 
 const IMPORT_ERROR_HINTS: Array<{ keyword: string; hint: string }> = [
@@ -1291,18 +1694,27 @@ const getStatusText = (item: AcceptanceRow) => {
   }
 }
 
-const removeAcceptanceItem = async (id: string) => {
-  if (!projectId.value || deleteFormLoading.value) return
-  await deleteFormMutate({
-    input: {
-      projectId: projectId.value,
-      id
-    }
-  })
-  await formsRefetch()
-}
+const buildFormRestBody = (payload: QualityAcceptanceCreateInput) => ({
+  flowId: payload.flowId || null,
+  name: payload.name,
+  boqItemId: payload.boqItemId,
+  code: payload.code,
+  inspectionLotNumber: payload.inspectionLotNumber,
+  acceptancePart: payload.acceptancePart,
+  acceptanceContent: payload.acceptanceContent,
+  actualStartDate: payload.actualStartDate,
+  actualFinishDate: payload.actualFinishDate,
+  inspector: payload.inspector,
+  attachments: payload.attachments,
+  processAttachments: payload.processAttachments,
+  workVolume: payload.workVolume,
+  unit: payload.unit,
+  BIM: payload.BIM,
+  timeZone: payload.timeZone,
+  approveStatus: payload.approveStatus
+})
 
-const createAcceptanceItem = async (payload: QualityAcceptanceCreateInput) => {
+const handleSaveDraft = async (payload: QualityAcceptanceCreateInput) => {
   if (
     !projectId.value ||
     createFormLoading.value ||
@@ -1310,100 +1722,220 @@ const createAcceptanceItem = async (payload: QualityAcceptanceCreateInput) => {
     updateFormAttachmentsLoading.value
   )
     return
-  if (editingItem.value) {
-    // 若单据处于查验中或已查验状态，业务字段锁定，仅提交附件/过程文件变更
-    if (isBusinessFieldsLocked.value) {
-      const result = await updateFormAttachmentsMutate({
-        input: {
-          projectId: projectId.value,
-          id: editingItem.value.id,
-          attachments: payload.attachments,
-          processAttachments: payload.processAttachments
-        } as UpdateQualityAcceptanceFormAttachmentsInput
-      }).catch(convertThrowIntoFetchResult)
 
-      if (result?.errors?.length) {
-        notify(
-          '附件保存失败',
-          ToastNotificationType.Danger,
-          getFirstErrorMessage(result.errors)
+  if (editingItem.value) {
+    if (isBusinessFieldsLocked.value) {
+      updateFormAttachmentsLoading.value = true
+      try {
+        await $fetch(
+          `${apiOrigin}/api/v1/projects/${
+            projectId.value
+          }/quality-acceptance/forms/${encodeURIComponent(
+            editingItem.value.id
+          )}/attachments`,
+          {
+            method: 'PUT',
+            body: {
+              attachments: payload.attachments,
+              processAttachments: payload.processAttachments
+            }
+          }
         )
-        return
+        notify('附件保存成功', ToastNotificationType.Success)
+        createDialogOpen.value = false
+        await formsRefetch()
+      } catch (error) {
+        notify('附件保存失败', ToastNotificationType.Danger, getRestErrorMessage(error))
+      } finally {
+        updateFormAttachmentsLoading.value = false
       }
-      notify('附件保存成功', ToastNotificationType.Success)
-      editingItem.value = null
+      return
+    }
+
+    updateFormLoading.value = true
+    try {
+      await $fetch(
+        `${apiOrigin}/api/v1/projects/${
+          projectId.value
+        }/quality-acceptance/forms/${encodeURIComponent(editingItem.value.id)}`,
+        {
+          method: 'PUT',
+          body: buildFormRestBody(payload)
+        }
+      )
+      notify('保存成功', ToastNotificationType.Success)
       createDialogOpen.value = false
       await formsRefetch()
-      return
+    } catch (error) {
+      notify('保存失败', ToastNotificationType.Danger, getRestErrorMessage(error))
+    } finally {
+      updateFormLoading.value = false
+    }
+    return
+  }
+
+  createFormLoading.value = true
+  try {
+    await $fetch(
+      `${apiOrigin}/api/v1/projects/${projectId.value}/quality-acceptance/forms`,
+      {
+        method: 'POST',
+        body: {
+          ...buildFormRestBody(payload),
+          submit: false
+        }
+      }
+    )
+    notify('草稿保存成功', ToastNotificationType.Success)
+    createDialogOpen.value = false
+    await formsRefetch()
+    if (currentPage.value !== 1) {
+      currentPage.value = 1
+    }
+  } catch (error) {
+    notify('保存失败', ToastNotificationType.Danger, getRestErrorMessage(error))
+  } finally {
+    createFormLoading.value = false
+  }
+}
+
+const handleSaveAndSubmit = async (payload: QualityAcceptanceCreateInput) => {
+  if (
+    !projectId.value ||
+    submittingFormLoading.value ||
+    createFormLoading.value ||
+    updateFormLoading.value
+  )
+    return
+
+  submittingFormLoading.value = true
+  try {
+    if (editingItem.value) {
+      await $fetch(
+        `${apiOrigin}/api/v1/projects/${
+          projectId.value
+        }/quality-acceptance/forms/${encodeURIComponent(editingItem.value.id)}`,
+        {
+          method: 'PUT',
+          body: buildFormRestBody(payload)
+        }
+      )
+      await $fetch(
+        `${apiOrigin}/api/v1/projects/${
+          projectId.value
+        }/quality-acceptance/forms/${encodeURIComponent(editingItem.value.id)}/submit`,
+        {
+          method: 'POST',
+          body: {
+            comment: payload.comment || undefined
+          }
+        }
+      )
+    } else {
+      const createdRes = await $fetch<any>(
+        `${apiOrigin}/api/v1/projects/${projectId.value}/quality-acceptance/forms`,
+        {
+          method: 'POST',
+          body: {
+            ...buildFormRestBody(payload),
+            submit: true,
+            comment: payload.comment || undefined
+          }
+        }
+      )
+      const created = normalizeFormDetailPayload(createdRes)
+      if (
+        created.id &&
+        created.reviewStatus !== 'PENDING' &&
+        created.reviewStatus !== 'APPROVED'
+      ) {
+        try {
+          await $fetch(
+            `${apiOrigin}/api/v1/projects/${
+              projectId.value
+            }/quality-acceptance/forms/${encodeURIComponent(created.id)}/submit`,
+            {
+              method: 'POST',
+              body: {
+                comment: payload.comment || undefined
+              }
+            }
+          )
+        } catch (submitErr) {
+          // 表单已创建为草稿但送审失败，切到编辑态并刷新列表，避免重试时重复创建
+          detailData.value = created
+          editingItem.value = toAcceptanceRow(created)
+          dialogMode.value = 'edit'
+          void formsRefetch()
+          throw submitErr
+        }
+      }
     }
 
-    const result = await updateFormMutate({
-      input: {
-        projectId: projectId.value,
-        id: editingItem.value.id,
-        name: payload.name,
-        boqItemId: payload.boqItemId,
-        code: payload.code,
-        inspectionLotNumber: payload.inspectionLotNumber,
-        acceptancePart: payload.acceptancePart,
-        acceptanceContent: payload.acceptanceContent,
-        actualStartDate: payload.actualStartDate,
-        actualFinishDate: payload.actualFinishDate,
-        inspector: payload.inspector,
-        attachments: payload.attachments,
-        processAttachments: payload.processAttachments,
-        workVolume: payload.workVolume,
-        unit: payload.unit,
-        BIM: payload.BIM,
-        timeZone: payload.timeZone,
-        approveStatus: payload.approveStatus
-      } as UpdateQualityAcceptanceFormInput
-    }).catch(convertThrowIntoFetchResult)
-    // 服务端也会拦截查验中/已查验的编辑（含附件变更），这里把原因展示给用户
-    if (result?.errors?.length) {
-      notify(
-        '保存失败',
-        ToastNotificationType.Danger,
-        getFirstErrorMessage(result.errors)
-      )
-      return
+    notify('提交审核成功', ToastNotificationType.Success)
+    createDialogOpen.value = false
+    await formsRefetch()
+    if (currentPage.value !== 1) {
+      currentPage.value = 1
     }
-    editingItem.value = null
-  } else {
-    const result = await createFormMutate({
-      input: {
-        projectId: projectId.value,
-        flowId: payload.flowId || null,
-        name: payload.name,
-        boqItemId: payload.boqItemId,
-        code: payload.code,
-        inspectionLotNumber: payload.inspectionLotNumber,
-        acceptancePart: payload.acceptancePart,
-        acceptanceContent: payload.acceptanceContent,
-        actualStartDate: payload.actualStartDate,
-        actualFinishDate: payload.actualFinishDate,
-        inspector: payload.inspector,
-        attachments: payload.attachments,
-        processAttachments: payload.processAttachments,
-        workVolume: payload.workVolume,
-        unit: payload.unit,
-        BIM: payload.BIM,
-        timeZone: payload.timeZone,
-        approveStatus: payload.approveStatus
-      } as CreateQualityAcceptanceFormInput
-    }).catch(convertThrowIntoFetchResult)
-    if (result?.errors?.length) {
-      notify(
-        '保存失败',
-        ToastNotificationType.Danger,
-        getFirstErrorMessage(result.errors)
-      )
-      return
-    }
+  } catch (error) {
+    notify('提交审核失败', ToastNotificationType.Danger, getRestErrorMessage(error))
+  } finally {
+    submittingFormLoading.value = false
   }
-  await formsRefetch()
-  if (currentPage.value !== 1) {
-    currentPage.value = 1
+}
+
+const handleApproveFromDialog = async (payload: { comment: string }) => {
+  const target = detailData.value || editingItem.value
+  if (!projectId.value || !target || approvingFormLoading.value) return
+
+  approvingFormLoading.value = true
+  try {
+    await $fetch(
+      `${apiOrigin}/api/v1/projects/${
+        projectId.value
+      }/quality-acceptance/forms/${encodeURIComponent(target.id)}/approve`,
+      {
+        method: 'POST',
+        body: {
+          comment: payload.comment || undefined
+        }
+      }
+    )
+    notify('审批通过成功', ToastNotificationType.Success)
+    createDialogOpen.value = false
+    await formsRefetch()
+  } catch (error) {
+    notify('审批通过失败', ToastNotificationType.Danger, getRestErrorMessage(error))
+  } finally {
+    approvingFormLoading.value = false
+  }
+}
+
+const handleReturnFromDialog = async (payload: { comment: string }) => {
+  const target = detailData.value || editingItem.value
+  if (!projectId.value || !target || returningFormLoading.value) return
+
+  returningFormLoading.value = true
+  try {
+    await $fetch(
+      `${apiOrigin}/api/v1/projects/${
+        projectId.value
+      }/quality-acceptance/forms/${encodeURIComponent(target.id)}/return`,
+      {
+        method: 'POST',
+        body: {
+          comment: payload.comment
+        }
+      }
+    )
+    notify('已回退修改', ToastNotificationType.Success)
+    createDialogOpen.value = false
+    await formsRefetch()
+  } catch (error) {
+    notify('回退失败', ToastNotificationType.Danger, getRestErrorMessage(error))
+  } finally {
+    returningFormLoading.value = false
   }
 }
 
@@ -1437,3 +1969,15 @@ watch(associatedModelDrawerOpen, (isOpen) => {
   selectedAssociationItem.value = null
 })
 </script>
+
+<style scoped>
+.quality-acceptance-table :deep(.grid-cols-12) {
+  grid-template-columns: repeat(15, minmax(0, 1fr));
+  min-width: 1380px;
+}
+
+/* stylelint-disable-next-line selector-class-pattern */
+.quality-acceptance-table :deep(.min-w-\[750px\]) {
+  min-width: 1380px;
+}
+</style>

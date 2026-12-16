@@ -44,6 +44,7 @@ import {
   createProgressV2ActualRecordFactory,
   deleteProgressV2ActualRecordFactory,
   listProgressV2ActualRecordsFactory,
+  normalizeActualProcedures,
   updateProgressV2ActualRecordFactory
 } from '@/modules/progress-v2/repositories/progressV2ActualRecords'
 import { findDuplicateComponentIdentifiers } from '@/modules/progress-v2/services/progressV2ComponentCodes'
@@ -152,6 +153,14 @@ const updateMonthlyPlanBodySchema = z.object({
   attachments: z.array(annualAttachmentSchema).optional()
 })
 
+const actualProcedureItemSchema = z.object({
+  id: z.string().optional(),
+  procedureName: z.string().optional().default(''),
+  actualStartDate: z.string().nullable().optional(),
+  actualEndDate: z.string().nullable().optional(),
+  remark: z.string().nullable().optional()
+})
+
 const createActualRecordBodySchema = z.object({
   taskName: z.string().min(1),
   sectionName: z.string().nullable().optional(),
@@ -162,6 +171,8 @@ const createActualRecordBodySchema = z.object({
   actualEndDate: z.string().nullable().optional(),
   progressPercent: z.number().int().min(0).max(100).optional(),
   componentCode: z.string().nullable().optional(),
+  componentType: z.string().max(255).nullable().optional(),
+  procedures: z.array(actualProcedureItemSchema).nullable().optional(),
   weather: z.string().nullable().optional(),
   highTemperature: z.string().nullable().optional(),
   lowTemperature: z.string().nullable().optional(),
@@ -183,6 +194,8 @@ const updateActualRecordBodySchema = z.object({
   actualEndDate: z.string().nullable().optional(),
   progressPercent: z.number().int().min(0).max(100).optional(),
   componentCode: z.string().nullable().optional(),
+  componentType: z.string().max(255).nullable().optional(),
+  procedures: z.array(actualProcedureItemSchema).nullable().optional(),
   weather: z.string().nullable().optional(),
   highTemperature: z.string().nullable().optional(),
   lowTemperature: z.string().nullable().optional(),
@@ -847,6 +860,14 @@ export const progressV2RouterFactory = (): Router => {
           })
         }
 
+        const normalizedProcedures = normalizeActualProcedures(req.body.procedures)
+        if (normalizedProcedures.some((p) => !p.procedureName)) {
+          return res.status(400).json({
+            success: false,
+            error: '已添加的工序必须选择工序名称'
+          })
+        }
+
         const item = await createProgressV2ActualRecordFactory({ db })({
           projectId,
           taskName: req.body.taskName,
@@ -864,6 +885,8 @@ export const progressV2RouterFactory = (): Router => {
             : null,
           progressPercent: req.body.progressPercent,
           componentCode: req.body.componentCode,
+          componentType: req.body.componentType,
+          procedures: normalizedProcedures,
           weather: req.body.weather,
           highTemperature: req.body.highTemperature,
           lowTemperature: req.body.lowTemperature,
@@ -917,6 +940,19 @@ export const progressV2RouterFactory = (): Router => {
           })
         }
 
+        let normalizedProcedures:
+          | ReturnType<typeof normalizeActualProcedures>
+          | undefined
+        if (req.body.procedures !== undefined) {
+          normalizedProcedures = normalizeActualProcedures(req.body.procedures)
+          if (normalizedProcedures.some((p) => !p.procedureName)) {
+            return res.status(400).json({
+              success: false,
+              error: '已添加的工序必须选择工序名称'
+            })
+          }
+        }
+
         const updated = await updateProgressV2ActualRecordFactory({ db })({
           id: recordId,
           projectId,
@@ -929,6 +965,8 @@ export const progressV2RouterFactory = (): Router => {
           actualEndDate: parseNullableDateUpdate(req.body.actualEndDate),
           progressPercent: req.body.progressPercent,
           componentCode: req.body.componentCode,
+          componentType: req.body.componentType,
+          procedures: normalizedProcedures,
           weather: req.body.weather,
           highTemperature: req.body.highTemperature,
           lowTemperature: req.body.lowTemperature,

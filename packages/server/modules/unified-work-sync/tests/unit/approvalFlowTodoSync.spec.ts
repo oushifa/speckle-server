@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import {
   buildDesiredTasks,
+  buildRoute,
   buildTaskId,
   type InstanceSnapshot
 } from '@/modules/unified-work-sync/services/approvalFlowTodoSync'
@@ -98,6 +99,62 @@ describe('approvalFlowTodoSync - 固定 taskId 与终态流转', () => {
     expect(item.payload.reviewer).to.deep.equal([
       { user: 'shiliusheng', status: 'pending' }
     ])
+  })
+
+  it('quality_acceptance_forms 资源：生成固定 taskId 待办并保留质量验收资源标识', () => {
+    const snapshot = createSnapshot({
+      instance: {
+        ...createSnapshot().instance,
+        id: 'inst-qa-001',
+        projectId: 'proj001',
+        resourceType: 'FORMS',
+        resourceId: 'quality_acceptance_forms:qaf001',
+        formData: { title: '主体结构质量验收' },
+        flowSnapshot: { name: '质量验收审核', templateId: 'tpl-qa-001' }
+      },
+      flowName: '质量验收审核',
+      templateId: 'tpl-qa-001'
+    })
+
+    const { desiredItems, completionItems, skippedItems, removableTaskIds } =
+      buildDesiredTasks(snapshot)
+
+    expect(skippedItems).to.have.length(0)
+    expect(completionItems).to.have.length(0)
+    expect(removableTaskIds).to.deep.equal([])
+    expect(desiredItems).to.have.length(1)
+
+    const [item] = desiredItems
+    expect(item.meta.taskId).to.equal('SPK-inst-qa-001')
+    expect(item.payload.taskId).to.equal('SPK-inst-qa-001')
+    expect(item.payload.title).to.equal('南北通道工程 - 主体结构质量验收')
+    expect(item.payload.assignee).to.equal('shiliusheng')
+    expect(item.payload.reviewer).to.deep.equal([
+      { user: 'shiliusheng', status: 'pending' }
+    ])
+    expect(item.payload.extraData.resourceType).to.equal('FORMS')
+    expect(item.payload.extraData.resourceId).to.equal(
+      'quality_acceptance_forms:qaf001'
+    )
+    expect(item.payload.route).to.satisfy(
+      (route: string) =>
+        route.includes('/flow/detail/inst-qa-001') ||
+        route === '/projects/proj001/quality-acceptance/qaf001'
+    )
+  })
+
+  it('buildRoute：quality_acceptance_forms 跳转到质量验收独立审批单页面', () => {
+    const snapshot = createSnapshot({
+      instance: {
+        ...createSnapshot().instance,
+        id: 'inst-qa-route',
+        projectId: 'proj001',
+        resourceType: 'FORMS',
+        resourceId: 'quality_acceptance_forms:qaf001'
+      }
+    })
+
+    expect(buildRoute(snapshot)).to.equal('/projects/proj001/quality-acceptance/qaf001')
   })
 
   it('节点流转与多审批人：复用相同 taskId，仅包含当前节点尚未审批的人（方案 B）', () => {

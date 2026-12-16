@@ -483,6 +483,7 @@ EXTERNAL_API_TOKEN=your_secure_external_api_token_here
         "id": "record_id_1", // 进度填报记录唯一标识符 ID
         "projectId": "project_id_1", // 关联的项目 ID
         "taskName": "地下一层顶板钢筋绑扎", // 任务名称
+        "componentType": "梁", // 构件类型（可为 null）
         "componentCode": "CB1-99", // 记录上手填/导入的构件编码（序号码），可为空
         "componentCodes": [
           // 该记录关联的全部构件编码（去重）：手填编码 + 关联构件已存编码 + 按构件 ID 反查得到的第三方完整构件编码
@@ -493,6 +494,15 @@ EXTERNAL_API_TOKEN=your_secure_external_api_token_here
         "planEndDate": "2026-09-10T00:00:00.000Z", // 计划结束时间（ISO 8601 格式时间戳，可为 null）
         "actualStartDate": "2026-09-02T00:00:00.000Z", // 实际开始时间（ISO 8601 格式时间戳，可为 null）
         "actualEndDate": "2026-09-12T00:00:00.000Z", // 实际结束时间（ISO 8601 格式时间戳，可为 null）
+        "procedures": [
+          // 工序明细列表
+          {
+            "procedureName": "钢筋绑扎",
+            "actualStartDate": "2026-09-02 08:30",
+            "actualEndDate": "2026-09-05 17:30",
+            "remark": "已完成主筋绑扎"
+          }
+        ],
         "remark": "受降雨影响顺延一天" // 备注说明
       }
     ]
@@ -501,21 +511,23 @@ EXTERNAL_API_TOKEN=your_secure_external_api_token_here
 
 #### 字段说明
 
-| 字段名                 | 类型           | 说明                                                                                                                                                                         |
-| :--------------------- | :------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **projectId**          | string         | 项目唯一标识符 ID                                                                                                                                                            |
-| **totalCount**         | number         | 进度信息记录总数                                                                                                                                                             |
-| **progressRecords**    | Array          | 进度信息记录数组，每条记录包含：                                                                                                                                             |
-| ├─ **id**              | string         | 进度填报记录唯一标识符 ID                                                                                                                                                    |
-| ├─ **projectId**       | string         | 关联的项目 ID                                                                                                                                                                |
-| ├─ **taskName**        | string         | 任务名称                                                                                                                                                                     |
-| ├─ **componentCode**   | string \| null | 记录上手填/导入的构件编码（序号码）                                                                                                                                          |
-| ├─ **componentCodes**  | string[]       | 该记录关联的全部构件编码（已去重）。优先取记录上的构件编码与关联构件已存编码，缺失时按构件 ID 反查到第三方完整构件编码（格式为 `分类对象代码+空间代码+分部分项代码+序号码`） |
-| ├─ **planStartDate**   | string \| null | 计划开始时间（ISO 8601 格式时间戳）                                                                                                                                          |
-| ├─ **planEndDate**     | string \| null | 计划结束时间（ISO 8601 格式时间戳）                                                                                                                                          |
-| ├─ **actualStartDate** | string \| null | 实际开始时间（ISO 8601 格式时间戳）                                                                                                                                          |
-| ├─ **actualEndDate**   | string \| null | 实际结束时间（ISO 8601 格式时间戳）                                                                                                                                          |
-| └─ **remark**          | string \| null | 备注说明                                                                                                                                                                     |
+| 字段名                 | 类型           | 说明                                                                                                                                                                                                      |
+| :--------------------- | :------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **projectId**          | string         | 项目唯一标识符 ID                                                                                                                                                                                         |
+| **totalCount**         | number         | 进度信息记录总数                                                                                                                                                                                          |
+| **progressRecords**    | Array          | 进度信息记录数组，每条记录包含：                                                                                                                                                                          |
+| ├─ **id**              | string         | 进度填报记录唯一标识符 ID                                                                                                                                                                                 |
+| ├─ **projectId**       | string         | 关联的项目 ID                                                                                                                                                                                             |
+| ├─ **taskName**        | string         | 任务名称                                                                                                                                                                                                  |
+| ├─ **componentType**   | string \| null | 构件类型（关联配置中心「构件-工序配置」）                                                                                                                                                                 |
+| ├─ **componentCode**   | string \| null | 记录上手填/导入的构件编码（序号码）                                                                                                                                                                       |
+| ├─ **componentCodes**  | string[]       | 该记录关联的全部构件编码（已去重）。优先取记录上的构件编码与关联构件已存编码，缺失时按构件 ID 反查到第三方完整构件编码（格式为 `分类对象代码+空间代码+分部分项代码+序号码`）                              |
+| ├─ **planStartDate**   | string \| null | 计划开始时间（ISO 8601 格式时间戳）                                                                                                                                                                       |
+| ├─ **planEndDate**     | string \| null | 计划结束时间（ISO 8601 格式时间戳）                                                                                                                                                                       |
+| ├─ **actualStartDate** | string \| null | 实际开始时间（ISO 8601 格式时间戳）                                                                                                                                                                       |
+| ├─ **actualEndDate**   | string \| null | 实际结束时间（ISO 8601 格式时间戳）                                                                                                                                                                       |
+| ├─ **procedures**      | Array          | 工序明细列表，每项含 `procedureName`（工序名称）、`actualStartDate`（实际开始时间 `YYYY-MM-DD HH:mm` 或 `null`）、`actualEndDate`（实际结束时间 `YYYY-MM-DD HH:mm` 或 `null`）、`remark`（备注或 `null`） |
+| └─ **remark**          | string \| null | 备注说明                                                                                                                                                                                                  |
 
 ---
 
@@ -616,12 +628,21 @@ EXTERNAL_API_TOKEN=your_secure_external_api_token_here
             "id": "record_id_1",
             "projectId": "project_id_1",
             "taskName": "地下一层顶板钢筋绑扎",
+            "componentType": "梁",
             "componentCode": "CB1-99",
             "componentCodes": ["CB1-99", "14-94.04.01.00.00.1NB01010101CB1-99"],
             "planStartDate": "2026-09-01T00:00:00.000Z",
             "planEndDate": "2026-09-10T00:00:00.000Z",
             "actualStartDate": "2026-09-02T00:00:00.000Z",
             "actualEndDate": "2026-09-12T00:00:00.000Z",
+            "procedures": [
+              {
+                "procedureName": "钢筋绑扎",
+                "actualStartDate": "2026-09-02 08:30",
+                "actualEndDate": "2026-09-05 17:30",
+                "remark": "已完成主筋绑扎"
+              }
+            ],
             "remark": "受降雨影响顺延一天"
           }
         ]
@@ -636,23 +657,25 @@ EXTERNAL_API_TOKEN=your_secure_external_api_token_here
 
 #### 字段说明
 
-| 字段名                                         | 类型           | 说明                                                                                                                                                      |
-| :--------------------------------------------- | :------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **projectId**                                  | string \| null | 请求中传入的项目 ID，全量查询时返回 `null`                                                                                                                |
-| **modelId**                                    | string \| null | 请求中传入的模型 ID，未限定模型时返回 `null`                                                                                                              |
-| **results**                                    | Array          | 查询结果列表，按输入的 `componentCodes` 顺序依次返回                                                                                                      |
-| ├─ **componentCode**                           | string         | 构件编码                                                                                                                                                  |
-| └─ **progressRecords**                         | Array          | 该构件关联的进度填报记录数组，每条记录字段如下：                                                                                                          |
-| &nbsp;&nbsp;&nbsp;&nbsp;├─ **id**              | string         | 进度填报记录唯一标识符 ID                                                                                                                                 |
-| &nbsp;&nbsp;&nbsp;&nbsp;├─ **projectId**       | string         | 记录关联的项目 ID                                                                                                                                         |
-| &nbsp;&nbsp;&nbsp;&nbsp;├─ **taskName**        | string         | 任务名称                                                                                                                                                  |
-| &nbsp;&nbsp;&nbsp;&nbsp;├─ **componentCode**   | string \| null | 记录上手填/导入的构件编码（通常为序号码），未填写时为 `null`                                                                                              |
-| &nbsp;&nbsp;&nbsp;&nbsp;├─ **componentCodes**  | string[]       | 该记录关联的全部构件编码（已去重）。取值顺序为：记录上的构件编码 → 关联 BIM 构件已存储的编码 → 按构件 ID 反查得到的第三方完整构件编码，均无匹配时为空数组 |
-| &nbsp;&nbsp;&nbsp;&nbsp;├─ **planStartDate**   | string \| null | 计划开始时间（ISO 8601 格式时间戳）                                                                                                                       |
-| &nbsp;&nbsp;&nbsp;&nbsp;├─ **planEndDate**     | string \| null | 计划结束时间（ISO 8601 格式时间戳）                                                                                                                       |
-| &nbsp;&nbsp;&nbsp;&nbsp;├─ **actualStartDate** | string \| null | 实际开始时间（ISO 8601 格式时间戳）                                                                                                                       |
-| &nbsp;&nbsp;&nbsp;&nbsp;├─ **actualEndDate**   | string \| null | 实际结束时间（ISO 8601 格式时间戳）                                                                                                                       |
-| &nbsp;&nbsp;&nbsp;&nbsp;└─ **remark**          | string \| null | 备注说明                                                                                                                                                  |
+| 字段名                                         | 类型           | 说明                                                                                                                                                                                                      |
+| :--------------------------------------------- | :------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **projectId**                                  | string \| null | 请求中传入的项目 ID，全量查询时返回 `null`                                                                                                                                                                |
+| **modelId**                                    | string \| null | 请求中传入的模型 ID，未限定模型时返回 `null`                                                                                                                                                              |
+| **results**                                    | Array          | 查询结果列表，按输入的 `componentCodes` 顺序依次返回                                                                                                                                                      |
+| ├─ **componentCode**                           | string         | 构件编码                                                                                                                                                                                                  |
+| └─ **progressRecords**                         | Array          | 该构件关联的进度填报记录数组，每条记录字段如下：                                                                                                                                                          |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **id**              | string         | 进度填报记录唯一标识符 ID                                                                                                                                                                                 |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **projectId**       | string         | 记录关联的项目 ID                                                                                                                                                                                         |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **taskName**        | string         | 任务名称                                                                                                                                                                                                  |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **componentType**   | string \| null | 构件类型（关联配置中心「构件-工序配置」）                                                                                                                                                                 |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **componentCode**   | string \| null | 记录上手填/导入的构件编码（通常为序号码），未填写时为 `null`                                                                                                                                              |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **componentCodes**  | string[]       | 该记录关联的全部构件编码（已去重）。取值顺序为：记录上的构件编码 → 关联 BIM 构件已存储的编码 → 按构件 ID 反查得到的第三方完整构件编码，均无匹配时为空数组                                                 |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **planStartDate**   | string \| null | 计划开始时间（ISO 8601 格式时间戳）                                                                                                                                                                       |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **planEndDate**     | string \| null | 计划结束时间（ISO 8601 格式时间戳）                                                                                                                                                                       |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **actualStartDate** | string \| null | 实际开始时间（ISO 8601 格式时间戳）                                                                                                                                                                       |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **actualEndDate**   | string \| null | 实际结束时间（ISO 8601 格式时间戳）                                                                                                                                                                       |
+| &nbsp;&nbsp;&nbsp;&nbsp;├─ **procedures**      | Array          | 工序明细列表，每项含 `procedureName`（工序名称）、`actualStartDate`（实际开始时间 `YYYY-MM-DD HH:mm` 或 `null`）、`actualEndDate`（实际结束时间 `YYYY-MM-DD HH:mm` 或 `null`）、`remark`（备注或 `null`） |
+| &nbsp;&nbsp;&nbsp;&nbsp;└─ **remark**          | string \| null | 备注说明                                                                                                                                                                                                  |
 
 > [!NOTE] > **匹配规则**：候选编码 = 记录上直接存储的构件编码 + 关联 BIM 构件已保存的构件编码 + **按构件 ID 反查得到的完整构件编码**（无论关联构件是否已保存编码，都会反查），再与请求编码精确比对。台账里的「序号码」（如 `W04`）是构件上的独立属性、并非完整构件编码（如 `14-94.01.05.00.00.1NB01020102DQ1-W04`）的截断，因此必须靠反查补全；未关联构件的记录不做任何字符串猜测。传入 `model_id` 时仅 BIM 关联构件按模型过滤，记录上手填的编码与模型无关。详见 [`构件进度查询api.md`](./构件进度查询api.md)。
 

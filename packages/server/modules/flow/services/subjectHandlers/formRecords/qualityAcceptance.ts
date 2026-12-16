@@ -54,6 +54,9 @@ export const qualityAcceptanceApprovalSubjectHandler: ApprovalSubjectHandler = {
       actualFinishDate: form.actualFinishDate || null,
       BIM: form.BIM || null,
       attachments: form.attachments || null,
+      reviewStatus: form.reviewStatus || 'DRAFT',
+      processAttachments: form.processAttachments || null,
+      boqItemId: form.boqItemId || null,
       updatedAt:
         form.updatedAt instanceof Date ? form.updatedAt.toISOString() : form.updatedAt
     }

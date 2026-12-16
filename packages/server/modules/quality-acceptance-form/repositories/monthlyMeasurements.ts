@@ -54,6 +54,7 @@ export const getQualityAcceptanceFormsBeforeBaseDateFactory =
       .where(QualityAcceptanceForms.col.project_id, params.projectId)
       .whereNotNull(QualityAcceptanceForms.col.boqItemId)
       .andWhere(QualityAcceptanceForms.col.boqItemId, '!=', '')
+      .andWhere(QualityAcceptanceForms.col.reviewStatus, 'APPROVED')
 
     if (params.startDate || params.endDate) {
       q.andWhere((qb) => {

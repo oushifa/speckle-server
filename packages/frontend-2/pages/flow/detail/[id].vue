@@ -383,6 +383,12 @@ const resourceRoute = computed(() => {
   ) {
     return `/projects/${item.projectId}/work-valuation/boq-review/${formResource.formId}`
   }
+  if (
+    formResource.formTable === 'quality_acceptance_forms' ||
+    formResource.formTable === 'quality_acceptance_form'
+  ) {
+    return `/projects/${item.projectId}/quality-acceptance/${formResource.formId}`
+  }
   return null
 })
 

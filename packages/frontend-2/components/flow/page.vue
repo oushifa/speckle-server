@@ -528,6 +528,39 @@ const getSafetyMeasureId = (instance: FlowListItem) => {
   return null
 }
 
+const getQualityAcceptanceFormId = (instance: FlowListItem) => {
+  if (instance.resourceType === 'MODEL') return null
+
+  const formTable =
+    typeof instance.formData?.formTable === 'string'
+      ? instance.formData.formTable.trim().toLowerCase()
+      : null
+  const formId =
+    typeof instance.formData?.formId === 'string'
+      ? instance.formData.formId.trim()
+      : typeof instance.formData?.formId === 'number'
+      ? String(instance.formData.formId)
+      : null
+  if (
+    (formTable === 'quality_acceptance_forms' ||
+      formTable === 'quality_acceptance_form') &&
+    formId
+  ) {
+    return formId
+  }
+
+  const resourceId =
+    typeof instance.resourceId === 'string' ? instance.resourceId.trim() : null
+  if (
+    resourceId?.startsWith('quality_acceptance_forms:') ||
+    resourceId?.startsWith('quality_acceptance_form:')
+  ) {
+    return resourceId.slice(resourceId.indexOf(':') + 1).trim() || null
+  }
+
+  return null
+}
+
 const openInstanceDrawer = (instance: FlowListItem) => {
   const monthlyMeasurementId = getMonthlyMeasurementId(instance)
   if (monthlyMeasurementId) {
@@ -553,6 +586,18 @@ const openInstanceDrawer = (instance: FlowListItem) => {
     }
     void navigateTo(
       `/projects/${instance.projectId}/work-valuation/safety-measure/${safetyMeasureId}?mode=edit`
+    )
+    return
+  }
+
+  const qualityAcceptanceFormId = getQualityAcceptanceFormId(instance)
+  if (qualityAcceptanceFormId) {
+    if (!instance.projectId) {
+      notify('流程打开失败', '未找到质量验收详情数据', ToastNotificationType.Warning)
+      return
+    }
+    void navigateTo(
+      `/projects/${instance.projectId}/quality-acceptance/${qualityAcceptanceFormId}`
     )
     return
   }

@@ -471,11 +471,25 @@ const resolvers = {
           }
         })
       } else {
-        // 基准时间未变：仅从现有条目中剔除被移除的细分项，在本地重新计算
+        // 基准时间未变：仅从现有条目中剔除被移除的细分项，并过滤掉非审核通过的质量验收单
+        const refIds = Array.from(
+          new Set(
+            existingItems
+              .flatMap((item) => item.sourceAcceptanceIds || [])
+              .filter(Boolean)
+          )
+        )
+        const approvedRows = refIds.length
+          ? await projectDb('quality_acceptance_forms')
+              .whereIn('id', refIds)
+              .andWhere('reviewStatus', 'APPROVED')
+              .select('id')
+          : []
+        const approvedIdSet = new Set(approvedRows.map((row: { id: string }) => row.id))
         selectedRows = existingItems.map((item) => {
           if (item.isSummaryRow) return item
           const nextIds = (item.sourceAcceptanceIds || []).filter(
-            (id) => !excludedIds.has(id)
+            (id) => !excludedIds.has(id) && approvedIdSet.has(id)
           )
           return { ...item, sourceAcceptanceIds: nextIds }
         })

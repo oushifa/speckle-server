@@ -123,6 +123,7 @@ const getEnabledModuleNames = () => {
     'quality-acceptance-form',
     'file-management',
     'prepayment',
+    'component-procedure',
     'pwdreset',
     'serverinvites',
     'stats',

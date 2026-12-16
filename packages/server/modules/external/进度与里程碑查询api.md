@@ -73,24 +73,35 @@ x-external-token: your_secure_external_api_token_here
       "id": "v2act_man1",
       "projectId": "project_id_1",
       "taskName": "地下一层顶板钢筋绑扎",
+      "componentType": "梁",
       "componentCode": "CB1-99",
       "componentCodes": ["CB1-99", "14-94.04.01.00.00.1NB01010101CB1-99"],
       "planStartDate": "2026-09-01T00:00:00.000Z",
       "planEndDate": "2026-09-10T00:00:00.000Z",
       "actualStartDate": "2026-09-02T00:00:00.000Z",
       "actualEndDate": "2026-09-12T00:00:00.000Z",
+      "procedures": [
+        {
+          "procedureName": "钢筋绑扎",
+          "actualStartDate": "2026-09-02 08:30",
+          "actualEndDate": "2026-09-05 17:30",
+          "remark": "已完成主筋绑扎"
+        }
+      ],
       "remark": "受降雨影响顺延一天"
     },
     {
       "id": "v2act_res1",
       "projectId": "project_id_1",
       "taskName": "地下一层顶板混凝土浇筑",
+      "componentType": null,
       "componentCode": null,
       "componentCodes": ["14-94.04.01.00.00.1NB01010101CB1-77"],
       "planStartDate": "2026-09-04T00:00:00.000Z",
       "planEndDate": "2026-09-08T00:00:00.000Z",
       "actualStartDate": null,
       "actualEndDate": null,
+      "procedures": [],
       "remark": null
     }
   ]
@@ -107,12 +118,14 @@ x-external-token: your_secure_external_api_token_here
 | ├─ **`id`**              | `string`         | 进度填报记录唯一标识符 ID                                                                                                                                                                                       |
 | ├─ **`projectId`**       | `string`         | 关联的项目 ID                                                                                                                                                                                                   |
 | ├─ **`taskName`**        | `string`         | 任务名称                                                                                                                                                                                                        |
+| ├─ **`componentType`**   | `string \| null` | 构件类型（关联配置中心「构件-工序配置」），未填写时为 `null`                                                                                                                                                    |
 | ├─ **`componentCode`**   | `string \| null` | 记录上手填/导入的构件编码（通常为序号码），未填写时为 `null`                                                                                                                                                    |
 | ├─ **`componentCodes`**  | `string[]`       | 该记录关联的全部构件编码（已去重）。取值顺序为：记录上的构件编码 → 关联 BIM 构件已存储的编码 → 按构件 ID 反查得到的第三方完整构件编码（格式为 `分类对象代码+空间代码+分部分项代码+序号码`），均无匹配时为空数组 |
 | ├─ **`planStartDate`**   | `string \| null` | 计划开始时间（ISO 8601 格式时间戳，UTC）                                                                                                                                                                        |
 | ├─ **`planEndDate`**     | `string \| null` | 计划结束时间（ISO 8601 格式时间戳，UTC）                                                                                                                                                                        |
 | ├─ **`actualStartDate`** | `string \| null` | 实际开始时间（ISO 8601 格式时间戳，UTC）                                                                                                                                                                        |
 | ├─ **`actualEndDate`**   | `string \| null` | 实际结束时间（ISO 8601 格式时间戳，UTC）                                                                                                                                                                        |
+| ├─ **`procedures`**      | `Array`          | 工序明细列表，每项包含 `procedureName`（工序名称）、`actualStartDate`（实际开始时间 `YYYY-MM-DD HH:mm` 或 `null`）、`actualEndDate`（实际结束时间 `YYYY-MM-DD HH:mm` 或 `null`）、`remark`（备注或 `null`）     |
 | └─ **`remark`**          | `string \| null` | 备注说明                                                                                                                                                                                                        |
 
 > [!NOTE] > **构件编码解析规则**：优先取记录上直接存储的 `componentCode` 与关联 BIM 构件中已保存的构件编码；若关联构件未保存编码，则服务端会按构件 ID（`applicationId` / Revit UniqueId / 对象 ID）在项目模型中反查第三方完整构件编码。反查仅在存在未解析构件时触发，不影响常规查询性能。

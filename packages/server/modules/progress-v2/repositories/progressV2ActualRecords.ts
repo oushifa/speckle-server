@@ -16,6 +16,8 @@ export const ProjectProgressV2ActualRecords = buildTableHelper(
     'actualEndDate',
     'progressPercent',
     'componentCode',
+    'componentType',
+    'procedures',
     'weather',
     'highTemperature',
     'lowTemperature',
@@ -32,6 +34,65 @@ export const ProjectProgressV2ActualRecords = buildTableHelper(
   ]
 )
 
+export type ProgressV2ActualProcedure = {
+  id: string
+  procedureName: string
+  actualStartDate: string | null
+  actualEndDate: string | null
+  remark: string | null
+}
+
+const normalizeProcedureTime = (raw: unknown): string | null => {
+  if (raw === null || raw === undefined) return null
+  const text = String(raw).trim()
+  if (!text) return null
+  const normalized = text.replace('T', ' ')
+  const match = normalized.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::\d{2})?/)
+  if (match) return `${match[1]} ${match[2]}`
+  return normalized
+}
+
+export const normalizeActualProcedures = (
+  raw: unknown
+): ProgressV2ActualProcedure[] => {
+  let list: unknown[] = []
+  if (Array.isArray(raw)) {
+    list = raw
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) list = parsed
+    } catch {
+      list = []
+    }
+  }
+
+  const out: ProgressV2ActualProcedure[] = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const procedureName = String(rec.procedureName ?? '').trim()
+    const actualStartDate = normalizeProcedureTime(rec.actualStartDate)
+    const actualEndDate = normalizeProcedureTime(rec.actualEndDate)
+    const rawRemark = String(rec.remark ?? '').trim()
+    const remark = rawRemark || null
+
+    if (!procedureName && !actualStartDate && !actualEndDate && !remark) {
+      continue
+    }
+
+    const rawId = String(rec.id ?? '').trim()
+    out.push({
+      id: rawId || generateId(),
+      procedureName,
+      actualStartDate,
+      actualEndDate,
+      remark
+    })
+  }
+  return out
+}
+
 export type ProgressV2ActualRecord = {
   id: string
   projectId: string
@@ -44,6 +105,8 @@ export type ProgressV2ActualRecord = {
   actualEndDate: Date | null
   progressPercent: number
   componentCode: string | null
+  componentType: string | null
+  procedures: ProgressV2ActualProcedure[]
   weather: string | null
   highTemperature: string | null
   lowTemperature: string | null
@@ -77,6 +140,8 @@ export type CreateProgressV2ActualRecordParams = {
   actualEndDate?: Date | null
   progressPercent?: number
   componentCode?: string | null
+  componentType?: string | null
+  procedures?: ProgressV2ActualProcedure[] | null
   weather?: string | null
   highTemperature?: string | null
   lowTemperature?: string | null
@@ -102,6 +167,8 @@ export type UpdateProgressV2ActualRecordParams = {
   actualEndDate?: Date | null
   progressPercent?: number
   componentCode?: string | null
+  componentType?: string | null
+  procedures?: ProgressV2ActualProcedure[] | null
   weather?: string | null
   highTemperature?: string | null
   lowTemperature?: string | null
@@ -169,6 +236,10 @@ export const createProgressV2ActualRecordFactory =
         actualEndDate: params.actualEndDate ?? null,
         progressPercent: params.progressPercent ?? 0,
         componentCode: params.componentCode ?? null,
+        componentType: params.componentType?.trim() || null,
+        procedures: JSON.stringify(
+          normalizeActualProcedures(params.procedures)
+        ) as unknown as ProgressV2ActualRecord['procedures'],
         weather: params.weather ?? null,
         highTemperature: params.highTemperature ?? null,
         lowTemperature: params.lowTemperature ?? null,
@@ -211,6 +282,12 @@ export const updateProgressV2ActualRecordFactory =
       updateData.progressPercent = params.progressPercent
     if (params.componentCode !== undefined)
       updateData.componentCode = params.componentCode
+    if (params.componentType !== undefined)
+      updateData.componentType = params.componentType?.trim() || null
+    if (params.procedures !== undefined)
+      updateData.procedures = JSON.stringify(
+        normalizeActualProcedures(params.procedures)
+      )
     if (params.weather !== undefined) updateData.weather = params.weather
     if (params.highTemperature !== undefined)
       updateData.highTemperature = params.highTemperature

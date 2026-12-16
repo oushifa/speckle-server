@@ -52,6 +52,50 @@ export type BimSelectionGroup = {
   componentCodesAligned?: (string | null)[]
 }
 
+export type QualityAcceptanceReviewStatus =
+  | 'DRAFT'
+  | 'PENDING'
+  | 'RETURNED'
+  | 'APPROVED'
+
+export type QualityAcceptanceHandler = {
+  id: string
+  name: string
+}
+
+export type QualityAcceptanceFlowStep = {
+  id: string
+  stepIndex: number
+  name: string
+  status: string
+  approverIds?: string[]
+  approverNames?: string[]
+  approverUsers?: QualityAcceptanceHandler[]
+  approvers?: QualityAcceptanceHandler[]
+  handlers?: QualityAcceptanceHandler[]
+  approvedByIds?: string[]
+  approvedByNames?: string[]
+  approvedByUsers?: QualityAcceptanceHandler[]
+  requiredApprovals?: number
+  startedAt?: string | null
+  completedAt?: string | null
+}
+
+export type QualityAcceptanceFlowAction = {
+  id: string
+  instanceId?: string
+  stepId?: string | null
+  stepName?: string | null
+  action: string
+  actorId: string
+  actorName?: string
+  actor?: QualityAcceptanceHandler | null
+  fromStatus?: string | null
+  toStatus?: string | null
+  comment?: string | null
+  createdAt: string
+}
+
 export type QualityAcceptanceForm = {
   id: string
   name: string
@@ -67,21 +111,60 @@ export type QualityAcceptanceForm = {
   /** 过程文件：与附件并列的第二组附件 */
   processAttachments: QualityAcceptanceAttachment[]
   creator: string
+  creatorId?: string | null
   workVolume: number
   unit: string
   BIM: BimElementEntry[] | null
   timeZone: string
   approveStatus: string | null
   occupiedMeasurementId?: string | null
+  reviewStatus?: QualityAcceptanceReviewStatus
+  flowInstanceId?: string | null
+  bindingId?: string | null
+  currentStepName?: string | null
+  currentHandlers?: QualityAcceptanceHandler[]
+  currentHandlerNames?: string[]
+  lastReturnComment?: string | null
+  canEdit?: boolean
+  canManageAttachments?: boolean
+  canSubmit?: boolean
+  canApprove?: boolean
+  canDelete?: boolean
+  isAdmin?: boolean
   createdAt: number
   updatedAt: number
 }
 
+export interface QualityAcceptanceFormDetail extends QualityAcceptanceForm {
+  steps: QualityAcceptanceFlowStep[]
+  actions: QualityAcceptanceFlowAction[]
+}
+
 export type QualityAcceptanceCreateInput = Omit<
   QualityAcceptanceForm,
-  'id' | 'createdAt' | 'updatedAt' | 'attachments' | 'processAttachments'
+  | 'id'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'attachments'
+  | 'processAttachments'
+  | 'reviewStatus'
+  | 'flowInstanceId'
+  | 'bindingId'
+  | 'creatorId'
+  | 'currentStepName'
+  | 'currentHandlers'
+  | 'currentHandlerNames'
+  | 'lastReturnComment'
+  | 'canEdit'
+  | 'canManageAttachments'
+  | 'canSubmit'
+  | 'canApprove'
+  | 'canDelete'
+  | 'isAdmin'
 > & {
   attachments: string[]
   processAttachments: string[]
   flowId?: string
+  submit?: boolean
+  comment?: string
 }

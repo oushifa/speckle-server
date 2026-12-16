@@ -97,6 +97,7 @@ export type ResubmitApprovalBindingParams = {
   formData?: Record<string, unknown> | null
   comment?: string | null
   actorUserId: string
+  forceByAdmin?: boolean
 }
 
 export type ApproveApprovalInstanceParams = {
@@ -114,6 +115,7 @@ export type ReturnApprovalInstanceToStartParams = {
   actorUserId: string
   actorEmail?: string | null
   actorName?: string | null
+  forceByAdmin?: boolean
 }
 
 export type ReturnApprovalInstanceToStepParams = {
@@ -750,6 +752,7 @@ export const resubmitApprovalBindingFactory =
   (deps: { db: Knex }) =>
   async (params: ResubmitApprovalBindingParams): Promise<ApprovalBindingSummary> => {
     let createdInstanceId: string | null = null
+    let previousInstanceId: string | null = null
     const result = await deps.db.transaction(async (trx) => {
       const getBindingById = getApprovalFlowBindingRecordByIdFactory({ db: trx })
       const updateBinding = updateApprovalFlowBindingFactory({ db: trx })
@@ -761,8 +764,31 @@ export const resubmitApprovalBindingFactory =
       if (binding.status !== 'RETURNED') {
         throw new BadRequestError('Only returned approval bindings can be resubmitted')
       }
-      if (binding.lastSubmittedBy && binding.lastSubmittedBy !== params.actorUserId) {
+      if (
+        !params.forceByAdmin &&
+        binding.lastSubmittedBy &&
+        binding.lastSubmittedBy !== params.actorUserId
+      ) {
         throw new BadRequestError('Only the last submitter can resubmit this binding')
+      }
+
+      previousInstanceId = binding.currentInstanceId || null
+      if (previousInstanceId) {
+        const getInstanceById = getApprovalFlowInstanceByIdFactory({ db: trx })
+        const updateInstanceStatus = updateApprovalFlowInstanceStatusFactory({
+          db: trx
+        })
+        const previousInstance = await getInstanceById({ id: previousInstanceId })
+        if (
+          previousInstance &&
+          (previousInstance.status === ApprovalFlowInstanceStatus.Returned ||
+            previousInstance.status === ApprovalFlowInstanceStatus.Pending)
+        ) {
+          await updateInstanceStatus({
+            instanceId: previousInstanceId,
+            status: ApprovalFlowInstanceStatus.Canceled
+          })
+        }
       }
       const subjectHandler = getApprovalSubjectHandler({
         subjectType: binding.subjectType as ApprovalBindingSubjectType,
@@ -843,6 +869,13 @@ export const resubmitApprovalBindingFactory =
 
       return mapBindingRecord(updatedBinding) as ApprovalBindingSummary
     })
+
+    if (previousInstanceId) {
+      scheduleApprovalFlowTodoSync({
+        instanceId: previousInstanceId,
+        reason: 'approval-flow-superseded-by-resubmit'
+      })
+    }
 
     if (createdInstanceId) {
       scheduleApprovalFlowTodoSync({
@@ -968,6 +1001,15 @@ export const returnApprovalInstanceToStartFactory =
             approveStatus: 'RETURNED',
             updatedAt: new Date()
           })
+        }
+        if (binding && binding.subjectTable === 'quality_acceptance_forms') {
+          const projectDb = await getProjectDbClient({ projectId: binding.projectId })
+          await projectDb('quality_acceptance_forms')
+            .where('id', binding.subjectId)
+            .update({
+              reviewStatus: 'RETURNED',
+              updatedAt: new Date()
+            })
         }
       }
 

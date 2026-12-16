@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-return */
 import { expect } from 'chai'
 import { beforeEachContext } from '@/test/hooks'
 import { db } from '@/db/knex'
@@ -9,9 +10,7 @@ import {
   getApprovalFlowDefinitionsByTemplateFactory,
   setApprovalFlowDefinitionActiveStateFactory
 } from '@/modules/flow/repositories/approvalFlows'
-import {
-  createApprovalFlowDefinitionWithStepsFactory
-} from '@/modules/flow/services/approvalFlows'
+import { createApprovalFlowDefinitionWithStepsFactory } from '@/modules/flow/services/approvalFlows'
 import type { BasicTestUser } from '@/test/authHelper'
 import type { BasicTestStream } from '@/test/speckle-helpers/streamHelper'
 import cryptoRandomString from 'crypto-random-string'
@@ -27,14 +26,14 @@ describe('Approval Flow Category and Version Management Tests', () => {
 
   before(async () => {
     await beforeEachContext()
-    
+
     user = await createTestUser({
       name: 'Category Tester',
       email: 'categorytester@example.com',
       password: 'password123',
       id: ''
     })
-    
+
     stream = await createTestStream(
       {
         name: 'Category Version Test Project',
@@ -46,10 +45,15 @@ describe('Approval Flow Category and Version Management Tests', () => {
 
   after(async () => {
     // Cleanup definitions and steps in the stream
-    const definitions = await db('approval_flow_definitions').where('projectId', stream.id)
-    const definitionIds = definitions.map(d => d.id)
+    const definitions = await db('approval_flow_definitions').where(
+      'projectId',
+      stream.id
+    )
+    const definitionIds = definitions.map((d) => d.id)
     if (definitionIds.length) {
-      await db('approval_flow_definition_steps').whereIn('definitionId', definitionIds).del()
+      await db('approval_flow_definition_steps')
+        .whereIn('definitionId', definitionIds)
+        .del()
       await db('approval_flow_definitions').whereIn('id', definitionIds).del()
     }
   })
@@ -61,10 +65,13 @@ describe('Approval Flow Category and Version Management Tests', () => {
       expect(normalizeCategory('模型')).to.equal('MODEL_REVIEW')
       expect(normalizeCategory('模型管理')).to.equal('MODEL_REVIEW')
 
+      expect(normalizeCategory('QUALITY_ACCEPTANCE')).to.equal('QUALITY_ACCEPTANCE')
+      expect(normalizeCategory('质量验收')).to.equal('QUALITY_ACCEPTANCE')
+      expect(normalizeCategory('质量验收审核')).to.equal('QUALITY_ACCEPTANCE')
+
       expect(normalizeCategory('MONTHLY_INSPECTION')).to.equal('MONTHLY_INSPECTION')
       expect(normalizeCategory('月度验工')).to.equal('MONTHLY_INSPECTION')
       expect(normalizeCategory('表单')).to.equal('MONTHLY_INSPECTION')
-      expect(normalizeCategory('质量验收')).to.equal('MONTHLY_INSPECTION')
       expect(normalizeCategory('验工计价')).to.equal('MONTHLY_INSPECTION')
 
       // Fallback
@@ -111,10 +118,12 @@ describe('Approval Flow Category and Version Management Tests', () => {
         isActive: true, // We want to active V2
         previousVersionId: flowV1.id,
         triggerConfig: { category: 'MODEL_REVIEW' },
-        steps: [{ name: 'Step 1', approverIds: [user.id] }, { name: 'Step 2', approverIds: [user.id] }],
+        steps: [
+          { name: 'Step 1', approverIds: [user.id] },
+          { name: 'Step 2', approverIds: [user.id] }
+        ],
         createdBy: user.id
       })
-
 
       expect(flowV2).to.exist
       expect(flowV2.version).to.equal(2)
@@ -129,9 +138,9 @@ describe('Approval Flow Category and Version Management Tests', () => {
       // 5. Query V1 and V2 states from DB
       const allVersions = await getDefinitionsByTemplate(templateId)
       expect(allVersions).to.have.lengthOf(2)
-      
-      const updatedV1 = allVersions.find(v => v.id === flowV1.id)
-      const updatedV2 = allVersions.find(v => v.id === flowV2.id)
+
+      const updatedV1 = allVersions.find((v) => v.id === flowV1.id)
+      const updatedV2 = allVersions.find((v) => v.id === flowV2.id)
 
       expect(updatedV1!.isActive).to.be.false
       expect(updatedV2!.isActive).to.be.true
@@ -151,8 +160,8 @@ describe('Approval Flow Category and Version Management Tests', () => {
       })
 
       const finalVersions = await getDefinitionsByTemplate(templateId)
-      const finalV1 = finalVersions.find(v => v.id === flowV1.id)
-      const finalV2 = finalVersions.find(v => v.id === flowV2.id)
+      const finalV1 = finalVersions.find((v) => v.id === flowV1.id)
+      const finalV2 = finalVersions.find((v) => v.id === flowV2.id)
 
       expect(finalV1!.isActive).to.be.true
       expect(finalV2!.isActive).to.be.false

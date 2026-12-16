@@ -140,7 +140,7 @@ const getFormResource = (resourceId: string | null | undefined) => {
   }
 }
 
-const buildRoute = (snapshot: InstanceSnapshot) => {
+export const buildRoute = (snapshot: InstanceSnapshot) => {
   const { instance } = snapshot
   const formResource = getFormResource(instance.resourceId)
 
@@ -154,6 +154,10 @@ const buildRoute = (snapshot: InstanceSnapshot) => {
 
   if (instance.projectId && formResource?.formTable === 'boq_review_records') {
     return `/projects/${instance.projectId}/work-valuation/boq-review/${formResource.formId}`
+  }
+
+  if (instance.projectId && formResource?.formTable === 'quality_acceptance_forms') {
+    return `/projects/${instance.projectId}/quality-acceptance/${formResource.formId}`
   }
 
   return '/flow'

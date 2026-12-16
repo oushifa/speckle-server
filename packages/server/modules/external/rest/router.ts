@@ -20,7 +20,10 @@ import {
 import { listProgressActualRecordsFactory } from '@/modules/progress/repositories/progressActualRecords'
 import { buildComponentCodeLookup } from '@/modules/progress/services/componentCodeLookup'
 import { buildComponentCodeLookupWithIndexFactory } from '@/modules/progress/services/componentCodeIndex'
-import { listProgressV2ActualRecordsFactory } from '@/modules/progress-v2/repositories/progressV2ActualRecords'
+import {
+  listProgressV2ActualRecordsFactory,
+  normalizeActualProcedures
+} from '@/modules/progress-v2/repositories/progressV2ActualRecords'
 import { listProgressV2MilestonesFactory } from '@/modules/progress-v2/repositories/progressV2Milestones'
 import {
   getQualityAcceptanceFormsFactory,
@@ -636,6 +639,7 @@ const serializeProgressV2Record = (
   id: record.id,
   projectId: record.projectId,
   taskName: record.taskName,
+  componentType: record.componentType || null,
   componentCode: record.componentCode || null,
   componentCodes: collectRecordComponentCodes(
     record.componentCode,
@@ -647,6 +651,12 @@ const serializeProgressV2Record = (
   planEndDate: toIsoStringOrNull(record.planEndDate),
   actualStartDate: toIsoStringOrNull(record.actualStartDate),
   actualEndDate: toIsoStringOrNull(record.actualEndDate),
+  procedures: normalizeActualProcedures(record.procedures).map((proc) => ({
+    procedureName: proc.procedureName,
+    actualStartDate: proc.actualStartDate || null,
+    actualEndDate: proc.actualEndDate || null,
+    remark: proc.remark || null
+  })),
   remark: record.remark || null
 })
 

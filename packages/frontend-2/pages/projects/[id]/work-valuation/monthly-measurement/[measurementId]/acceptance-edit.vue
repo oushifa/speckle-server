@@ -636,7 +636,7 @@
               >
                 <td colspan="25" class="px-8 py-3 bg-foundation-2">
                   <div
-                    class="sticky left-8 rounded-md border border-outline-3 bg-foundation overflow-hidden max-w-4xl shadow-sm text-left"
+                    class="sticky left-8 rounded-md border border-outline-3 bg-foundation overflow-hidden max-w-5xl shadow-sm text-left"
                   >
                     <div
                       class="px-3 py-2 bg-foundation-2 font-medium text-foreground-2 border-b border-outline-3 flex items-center justify-between"
@@ -651,7 +651,7 @@
                         <tr
                           class="bg-foundation-3 text-foreground-2 border-b border-outline-3 font-semibold text-[10px]"
                         >
-                          <th class="px-3 py-1.5 w-44">检验批编号</th>
+                          <th class="px-3 py-1.5 w-60">检验批编号-区域部位</th>
                           <th class="px-3 py-1.5">验收名称</th>
                           <th class="px-3 py-1.5 w-24 text-right pr-4">工程量</th>
                           <th class="px-3 py-1.5 w-24">查验人</th>
@@ -666,7 +666,7 @@
                           class="border-b border-outline-3 hover:bg-highlight-1/10 transition-colors last:border-0"
                         >
                           <td class="px-3 py-1.5 font-mono text-[10px]">
-                            {{ form.inspectionLotNumber || '-' }}
+                            {{ formatAcceptanceLotAndPart(form) }}
                           </td>
                           <td class="px-3 py-1.5 text-[10px]">
                             {{ form.name || '-' }}
@@ -731,12 +731,9 @@
     <CommonConfirmDialog
       v-model:open="removeAcceptanceConfirmOpen"
       title="确认解除质量验收关联"
-      :text="`确定要解除该质量验收单 '${
-        acceptanceToRemove?.form?.inspectionLotNumber ||
-        acceptanceToRemove?.form?.code ||
-        acceptanceToRemove?.form?.name ||
-        ''
-      }' 与当前清单项的关联吗？解除后将重新计算该清单项的辅助验工量。`"
+      :text="`确定要解除该质量验收单 '${formatAcceptanceDisplayLabel(
+        acceptanceToRemove?.form
+      )}' 与当前清单项的关联吗？解除后将重新计算该清单项的辅助验工量。`"
       confirm-text="确认解除"
       @confirm="submitRemoveAcceptance"
     />
@@ -1416,6 +1413,37 @@ const formatTimestamp = (val: any) => {
   return dayjs(num).format('YYYY-MM-DD')
 }
 
+const formatAcceptanceLotAndPart = (
+  form:
+    | {
+        inspectionLotNumber?: string | null
+        acceptancePart?: string | null
+      }
+    | null
+    | undefined
+) => {
+  const lot = String(form?.inspectionLotNumber || '').trim()
+  const part = String(form?.acceptancePart || '').trim()
+  if (lot && part) return `${lot}-${part}`
+  return lot || part || '-'
+}
+
+const formatAcceptanceDisplayLabel = (
+  form:
+    | {
+        inspectionLotNumber?: string | null
+        acceptancePart?: string | null
+        code?: string | null
+        name?: string | null
+      }
+    | null
+    | undefined
+) => {
+  const lotAndPart = formatAcceptanceLotAndPart(form)
+  if (lotAndPart !== '-') return lotAndPart
+  return String(form?.code || form?.name || '').trim()
+}
+
 const removeAcceptanceConfirmOpen = ref(false)
 const acceptanceToRemove = ref<{ row: any; form: any } | null>(null)
 
@@ -1434,9 +1462,9 @@ const submitRemoveAcceptance = async () => {
     )
     triggerNotification({
       title: '解除关联成功',
-      description: `质量验收单 '${
-        form.inspectionLotNumber || form.code || form.name
-      }' 已成功解除关联！`,
+      description: `质量验收单 '${formatAcceptanceDisplayLabel(
+        form
+      )}' 已成功解除关联！`,
       type: ToastNotificationType.Success
     })
     await loadTreeData()

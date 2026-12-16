@@ -753,6 +753,8 @@ export const QualityAcceptanceForms = buildTableHelper('quality_acceptance_forms
   'BIM',
   'timeZone',
   'approveStatus',
+  'reviewStatus',
+  'flowInstanceId',
   'occupiedMeasurementId',
   'createdAt',
   'updatedAt'

@@ -1,5 +1,10 @@
 export const ApprovalFlowCategory = {
   MODEL_REVIEW: { id: 'MODEL_REVIEW', name: '模型审核', resourceType: 'MODEL' },
+  QUALITY_ACCEPTANCE: {
+    id: 'QUALITY_ACCEPTANCE',
+    name: '质量验收',
+    resourceType: 'FORMS'
+  },
   MONTHLY_INSPECTION: {
     id: 'MONTHLY_INSPECTION',
     name: '月度验工',
@@ -14,6 +19,20 @@ export const ApprovalFlowCategory = {
 } as const
 
 export type ApprovalFlowCategoryId = keyof typeof ApprovalFlowCategory
+
+const CATEGORY_SEARCH_VALUES: Record<ApprovalFlowCategoryId, string[]> = {
+  MODEL_REVIEW: ['MODEL_REVIEW', '模型审核', '模型', '模型管理'],
+  QUALITY_ACCEPTANCE: ['QUALITY_ACCEPTANCE', '质量验收', '质量验收审核'],
+  SAFETY_MEASURE: ['SAFETY_MEASURE', '安全文明措施费', '安全文明措施'],
+  BOQ_REVIEW: ['BOQ_REVIEW', '清单审核', '清单变更', '复核工程量', '签证变更'],
+  MONTHLY_INSPECTION: ['MONTHLY_INSPECTION', '月度验工', '表单', '验工计价']
+}
+
+export const getCategorySearchValues = (
+  categoryId: ApprovalFlowCategoryId
+): string[] => {
+  return [...(CATEGORY_SEARCH_VALUES[categoryId] || [categoryId])]
+}
 
 export const normalizeCategory = (
   category: string | null | undefined
@@ -35,11 +54,13 @@ export const normalizeCategory = (
   ) {
     return 'BOQ_REVIEW'
   }
+  if (c === 'QUALITY_ACCEPTANCE' || c === '质量验收' || c === '质量验收审核') {
+    return 'QUALITY_ACCEPTANCE'
+  }
   if (
     c === 'MONTHLY_INSPECTION' ||
     c === '月度验工' ||
     c === '表单' ||
-    c === '质量验收' ||
     c === '验工计价'
   ) {
     return 'MONTHLY_INSPECTION'

@@ -127,6 +127,11 @@ const isPendingStatus = (status: unknown) => {
   )
 }
 
+const isReviewApproved = (status: unknown) => {
+  if (typeof status !== 'string') return false
+  return status.trim().toUpperCase() === 'APPROVED'
+}
+
 const mapQualityApproveStatusFromFlowStatus = (status: string) => {
   if (status === 'pending') return 'PENDING'
   if (status === 'approved') return 'APPROVED'
@@ -190,6 +195,7 @@ export const buildMonthlyMeasurementPreviewFactory =
     // then new unreviewed ones from the date range
     for (const f of [...pinnedForms, ...allAcceptanceForms]) {
       if (excludedIds.has(f.id) || seenIds.has(f.id)) continue
+      if (!isReviewApproved(f.reviewStatus)) continue
       if ((params.startDate || params.endDate) && !isInMeasurementWindow(f)) continue
       seenIds.add(f.id)
       // Treat pinned forms (PENDING status) as if they are still unreviewed for qty calc
@@ -583,6 +589,7 @@ export const createMonthlyMeasurementFromPreviewFactory =
       await deps
         .db('quality_acceptance_forms')
         .whereIn('id', allSourceAcceptanceIds)
+        .andWhere('reviewStatus', 'APPROVED')
         .update({
           occupiedMeasurementId: measurement.id,
           updatedAt: new Date()

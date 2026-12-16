@@ -34,6 +34,7 @@ import {
 import { Roles } from '@/modules/core/helpers/mainConstants'
 import { BadRequestError, UnauthorizedError } from '@/modules/shared/errors'
 import {
+  getCategorySearchValues,
   normalizeCategory,
   ApprovalFlowCategory
 } from '@/modules/flow/helpers/category'
@@ -480,28 +481,7 @@ export const flowRouterFactory = (): Router => {
     }
 
     // Enforce unique workflow template/family per category within a project
-    let searchCategories: string[]
-    if (categoryId === 'MODEL_REVIEW') {
-      searchCategories = ['MODEL_REVIEW', '模型审核', '模型', '模型管理']
-    } else if (categoryId === 'SAFETY_MEASURE') {
-      searchCategories = ['SAFETY_MEASURE', '安全文明措施费', '安全文明措施']
-    } else if (categoryId === 'BOQ_REVIEW') {
-      searchCategories = [
-        'BOQ_REVIEW',
-        '清单审核',
-        '清单变更',
-        '复核工程量',
-        '签证变更'
-      ]
-    } else {
-      searchCategories = [
-        'MONTHLY_INSPECTION',
-        '月度验工',
-        '表单',
-        '质量验收',
-        '验工计价'
-      ]
-    }
+    const searchCategories = getCategorySearchValues(categoryId)
 
     const existingDefinition = await db('approval_flow_definitions')
       .where('projectId', projectId)

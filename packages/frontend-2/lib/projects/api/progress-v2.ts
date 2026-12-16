@@ -155,6 +155,14 @@ export type ProgressV2MonthlyPlanTask = {
   children?: ProgressV2MonthlyPlanTask[]
 }
 
+export type ProgressV2ActualProcedure = {
+  id: string
+  procedureName: string
+  actualStartDate: string | null
+  actualEndDate: string | null
+  remark: string | null
+}
+
 export type ProgressV2ActualRecord = {
   id: string
   projectId: string
@@ -167,6 +175,8 @@ export type ProgressV2ActualRecord = {
   actualEndDate: string | null
   progressPercent: number
   componentCode: string | null
+  componentType: string | null
+  procedures: ProgressV2ActualProcedure[]
   weather: string | null
   highTemperature: string | null
   lowTemperature: string | null
@@ -754,6 +764,8 @@ export async function createProgressV2ActualRecord(params: {
     actualEndDate?: string | null
     progressPercent?: number
     componentCode?: string | null
+    componentType?: string | null
+    procedures?: ProgressV2ActualProcedure[] | null
     weather?: string | null
     highTemperature?: string | null
     lowTemperature?: string | null
@@ -794,6 +806,8 @@ export async function updateProgressV2ActualRecord(params: {
     actualEndDate: string | null
     progressPercent: number
     componentCode: string | null
+    componentType: string | null
+    procedures: ProgressV2ActualProcedure[] | null
     weather: string | null
     highTemperature: string | null
     lowTemperature: string | null
