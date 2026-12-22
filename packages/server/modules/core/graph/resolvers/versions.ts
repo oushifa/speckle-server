@@ -55,6 +55,7 @@ import { UnauthorizedError } from '@/modules/shared/errors'
 import { withOperationLogging } from '@/observability/domain/businessLogging'
 import { isCreatedBeyondHistoryLimitCutoffFactory } from '@/modules/gatekeeperCore/utils/limits'
 import { SourceApps } from '@speckle/shared'
+import { getVersionCategoryCountsFactory } from '@/modules/rvt-conversion/repositories/categoryCounts'
 
 const throwIfRateLimited = throwIfRateLimitedFactory({
   rateLimiterEnabled: isRateLimiterEnabled()
@@ -155,6 +156,16 @@ export default {
         return parent.referencedObject
       if (isBeyondLimit) return null
       return parent.referencedObject
+    },
+    async categoryCounts(parent) {
+      const projectDB = await getProjectDbClient({ projectId: parent.streamId })
+      const getVersionCategoryCounts = getVersionCategoryCountsFactory({
+        db: projectDB
+      })
+      return await getVersionCategoryCounts({
+        projectId: parent.streamId,
+        versionId: parent.id
+      })
     }
   },
   Mutation: {

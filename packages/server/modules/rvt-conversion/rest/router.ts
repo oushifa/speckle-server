@@ -38,6 +38,11 @@ import {
   CLUSTER_INSTANCE_ID
 } from '@/modules/rvt-conversion/services/clusterRegistry'
 import { FileUploadConvertedStatus } from '@/modules/fileuploads/helpers/types'
+import { parseCategoryCounts } from '@/modules/rvt-conversion/services/categoryCounts'
+import {
+  DISCIPLINE_KEYS,
+  type SourceDisciplineCounts
+} from '@/modules/model-validation/services/types'
 import { authorizeResolver, validateScopes } from '@/modules/shared'
 import {
   getFileSizeLimitMB,
@@ -90,6 +95,9 @@ const resultBodySchema = z.discriminatedUnion('status', [
     status: z.literal('success'),
     externalTaskId: z.string().trim().min(1).max(128).optional(),
     versionId: z.string().trim().min(1),
+    ingestionId: z.string().trim().min(1).max(128).optional(),
+    categoryCounts: z.unknown().optional(),
+    sourceCounts: z.record(z.unknown()).optional(),
     errorMessage: z.string().trim().optional()
   }),
   z.object({
@@ -99,6 +107,27 @@ const resultBodySchema = z.discriminatedUnion('status', [
     errorMessage: z.string().trim().min(1)
   })
 ])
+
+const parseOptionalSourceCounts = (raw: unknown): SourceDisciplineCounts | null => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const input = raw as Record<string, unknown>
+  const out: SourceDisciplineCounts = {}
+  let hasAny = false
+  for (const key of DISCIPLINE_KEYS) {
+    const val = input[key]
+    if (
+      typeof val === 'number' &&
+      Number.isFinite(val) &&
+      Number.isInteger(val) &&
+      Number.isSafeInteger(val) &&
+      val >= 0
+    ) {
+      out[key] = val
+      hasAny = true
+    }
+  }
+  return hasAny ? out : null
+}
 
 const listJobsQuerySchema = z.object({
   modelId: z.string().trim().min(1).optional(),
@@ -907,6 +936,15 @@ export const rvtConversionRouterFactory = (): Router => {
         return res.status(404).send({ error: 'Job not found.' })
       }
 
+      const categoryCountsResult =
+        req.body.status === 'success'
+          ? parseCategoryCounts(req.body.categoryCounts)
+          : { state: 'absent' as const }
+      const sourceCounts =
+        req.body.status === 'success'
+          ? parseOptionalSourceCounts(req.body.sourceCounts)
+          : null
+
       const updatedJob = await completeRvtConversionJob(
         req.body.status === 'success'
           ? {
@@ -914,7 +952,16 @@ export const rvtConversionRouterFactory = (): Router => {
               taskId: jobId,
               status: 'success',
               externalTaskId: req.body.externalTaskId || null,
-              versionId: req.body.versionId
+              versionId: req.body.versionId,
+              ...(req.body.ingestionId ? { ingestionId: req.body.ingestionId } : {}),
+              ...(categoryCountsResult.state === 'null'
+                ? { categoryCounts: null }
+                : categoryCountsResult.state === 'valid'
+                ? { categoryCounts: categoryCountsResult.value }
+                : categoryCountsResult.state === 'invalid'
+                ? { categoryCountsError: categoryCountsResult.reason }
+                : {}),
+              ...(sourceCounts ? { sourceCounts } : {})
             }
           : {
               projectId,

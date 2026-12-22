@@ -39,6 +39,12 @@ export const DECLARED_DISCIPLINE_LABELS: Record<DeclaredDiscipline, string> = {
 
 export type SourceDisciplineCounts = Partial<Record<DisciplineKey, number>>
 
+export type SourceCountsOrigin =
+  | 'rvt_worker'
+  | 'worker_reported'
+  | 'ifc_local_parse'
+  | 'manual'
+
 export type Point3D = {
   x: number
   y: number
@@ -222,6 +228,9 @@ export type ValidationMetadataInput = {
   declaredDiscipline?: DeclaredDiscipline
   platformInfo?: string | null
   sourceCounts?: SourceDisciplineCounts | null
+  sourceCategoryCounts?: Record<string, number> | null
+  sourceCountsOrigin?: SourceCountsOrigin | null
+  excludedSourceAuxiliaryCount?: number | null
   enableTopologyCheck?: boolean
   duplicateToleranceMeters?: number
   outlierDistanceMeters?: number
@@ -262,6 +271,9 @@ export type ValidationSummary = {
   }
   reconciliation: {
     hasSourceCounts: boolean
+    sourceCountsOrigin?: SourceCountsOrigin | null
+    sourceCategoryCounts?: Record<string, number> | null
+    excludedSourceAuxiliaryCount?: number | null
     rows: ReconciliationRow[]
     totalSourceCount: number | null
     totalPlatformCount: number

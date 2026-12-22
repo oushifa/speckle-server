@@ -26,6 +26,10 @@ import { emitModelSyncTaskUpdated } from '@/modules/model-sync/services/events'
 import type { ProjectModelSyncTaskRecord } from '@/modules/model-sync/repositories/tasks'
 import { runModelSyncTaskFactory } from '@/modules/model-sync/services/taskRunner'
 import { triggerAutoModelValidation } from '@/modules/model-validation/services/runner'
+import {
+  DISCIPLINE_KEYS,
+  type SourceDisciplineCounts
+} from '@/modules/model-validation/services/types'
 
 type OnFileImportResultDeps = {
   getFileInfo: GetFileInfoV2
@@ -240,6 +244,33 @@ export const onFileImportResultFactory =
 
         resumeRelatedModelSyncTasks(affectedTasks, boundLogger)
 
+        const rawSourceCountsObj = (
+          jobResult.result as { sourceCounts?: unknown }
+        )?.sourceCounts
+        let sanitizedSourceCounts: SourceDisciplineCounts | null = null
+        if (
+          rawSourceCountsObj &&
+          typeof rawSourceCountsObj === 'object' &&
+          !Array.isArray(rawSourceCountsObj)
+        ) {
+          const rec = rawSourceCountsObj as Record<string, unknown>
+          const out: SourceDisciplineCounts = {}
+          let hasAny = false
+          for (const key of DISCIPLINE_KEYS) {
+            const val = rec[key]
+            if (
+              typeof val === 'number' &&
+              Number.isFinite(val) &&
+              Number.isInteger(val) &&
+              Number.isSafeInteger(val) &&
+              val >= 0
+            ) {
+              out[key] = val
+              hasAny = true
+            }
+          }
+          if (hasAny) sanitizedSourceCounts = out
+        }
         triggerAutoModelValidation({
           projectId: fileInfo.projectId,
           modelId: fileInfo.modelId,
@@ -247,7 +278,8 @@ export const onFileImportResultFactory =
           fileUploadId: blobId,
           fileType: fileInfo.fileType,
           userId: fileInfo.userId,
-          conversionTaskId: blobId
+          conversionTaskId: blobId,
+          ...(sanitizedSourceCounts ? { sourceCounts: sanitizedSourceCounts } : {})
         })
       }
     } catch (taskSyncErr) {

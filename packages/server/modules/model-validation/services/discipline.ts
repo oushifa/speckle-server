@@ -213,15 +213,23 @@ export const detectDeclaredSystemClass = (params: {
 const BUILTIN_TO_DISCIPLINE: Record<string, DisciplineKey> = {
   // Architecture
   ost_walls: 'architecture',
+  ost_stackedwalls: 'architecture',
+  ost_cornices: 'architecture',
   ost_doors: 'architecture',
   ost_windows: 'architecture',
   ost_floors: 'architecture',
   ost_ceilings: 'architecture',
   ost_roofs: 'architecture',
+  ost_roofsoffit: 'architecture',
   ost_stairs: 'architecture',
+  ost_stairsruns: 'architecture',
+  ost_stairslandings: 'architecture',
+  ost_stairssupports: 'architecture',
   ost_stairsrailing: 'architecture',
   ost_railing: 'architecture',
   ost_railings: 'architecture',
+  ost_railinghandrail: 'architecture',
+  ost_railingtoprail: 'architecture',
   ost_ramps: 'architecture',
   ost_curtainwallpanels: 'architecture',
   ost_curtainwallmullions: 'architecture',
@@ -230,10 +238,13 @@ const BUILTIN_TO_DISCIPLINE: Record<string, DisciplineKey> = {
   ost_furniture: 'architecture',
   ost_furnituresystems: 'architecture',
   ost_casework: 'architecture',
+  ost_specialityequipment: 'architecture',
   ost_specialtyequipment: 'architecture',
+  ost_foodserviceequipment: 'architecture',
   ost_site: 'architecture',
   ost_topography: 'architecture',
   ost_toposolid: 'architecture',
+  ost_hardscape: 'architecture',
   ost_parking: 'architecture',
   ost_planting: 'architecture',
   ost_entourage: 'architecture',
@@ -248,12 +259,16 @@ const BUILTIN_TO_DISCIPLINE: Record<string, DisciplineKey> = {
   ost_structuralframing: 'structure',
   ost_structuralfoundation: 'structure',
   ost_structuraltruss: 'structure',
+  ost_structuralframingsystem: 'structure',
   ost_structuralstiffener: 'structure',
   ost_structconnections: 'structure',
+  ost_structconnectionwelds: 'structure',
+  ost_edgeslab: 'structure',
   ost_rebar: 'structure',
   ost_arearein: 'structure',
   ost_pathrein: 'structure',
   ost_fabricareas: 'structure',
+  ost_fabricreinforcement: 'structure',
   ost_coupler: 'structure',
   ost_structuralframingother: 'structure',
   ost_structconnectionanchors: 'structure',
@@ -303,9 +318,11 @@ const BUILTIN_TO_DISCIPLINE: Record<string, DisciplineKey> = {
   ost_securitydevices: 'electrical',
   ost_telephonedevices: 'electrical',
   ost_wire: 'electrical',
+  ost_fabricationcontainment: 'electrical',
 
   // Generic
-  ost_genericmodel: 'generic'
+  ost_genericmodel: 'generic',
+  ost_fabricationhangers: 'generic'
 }
 /* eslint-enable camelcase */
 
@@ -422,6 +439,16 @@ const IFC_TYPE_TO_DISCIPLINE: Record<
 export const getIfcCategoryDisplay = (ifcType: string): string => {
   const mapped = IFC_TYPE_TO_DISCIPLINE[normalizeToken(ifcType)]
   return mapped ? mapped.zhLabel : ifcType || '未分类'
+}
+
+export const isAuxiliaryIfcType = (ifcType: string): boolean => {
+  const norm = normalizeToken(ifcType)
+  return !!norm && AUXILIARY_IFC_TYPES.has(norm)
+}
+
+export const getIfcEntityDiscipline = (ifcType: string): DisciplineKey | null => {
+  const mapped = IFC_TYPE_TO_DISCIPLINE[normalizeToken(ifcType)]
+  return mapped ? mapped.discipline : null
 }
 
 export const classifyDiscipline = (params: {

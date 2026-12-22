@@ -205,6 +205,10 @@ input FileImportResultInput {
   Version associated if applicable
   """
   versionId: String
+  """
+  Optional source-file element counts by discipline for validation reconciliation
+  """
+  sourceCounts: JSONObject
 }
 
 enum JobResultStatus {

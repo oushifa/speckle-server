@@ -25,6 +25,18 @@ import {
   createRvtConvertLogger
 } from '@/modules/rvt-conversion/services/logging'
 import { triggerAutoModelValidation } from '@/modules/model-validation/services/runner'
+import {
+  isRvtJob,
+  resolveJobFileType,
+  type CategoryCounts
+} from '@/modules/rvt-conversion/services/categoryCounts'
+import {
+  insertUnverifiedCategoryCountsFactory,
+  upsertBoundVersionCategoryCountsFactory,
+  upsertPendingIngestionCategoryCountsFactory,
+  verifyVersionOwnershipFactory
+} from '@/modules/rvt-conversion/repositories/categoryCounts'
+import type { SourceDisciplineCounts } from '@/modules/model-validation/services/types'
 
 const serviceUpdater = 'rvt-conversion-service'
 const lifecycleLogger = createRvtConvertLogger('lifecycle')
@@ -685,6 +697,158 @@ export const progressRvtConversionJob = async (params: {
   return updatedJob || job
 }
 
+const persistRvtCategoryCountsSafely = async (params: {
+  projectDb: Awaited<ReturnType<typeof getProjectDbClient>>
+  job: RvtConversionJob
+  versionId: string
+  ingestionId?: string | null
+  categoryCounts?: CategoryCounts | null
+  categoryCountsError?: string
+}) => {
+  const { projectDb, job, versionId, ingestionId, categoryCounts, categoryCountsError } =
+    params
+
+  if (categoryCountsError) {
+    lifecycleLogger.warn(
+      {
+        ...buildRvtJobLogContext(job),
+        versionId,
+        ingestionId: ingestionId || null,
+        reason: categoryCountsError
+      },
+      'RVT_CONVERT categoryCounts rejected by validation; keeping upload success'
+    )
+    return
+  }
+
+  // Missing or null means no stats available for this upload: never write {} or overwrite.
+  if (categoryCounts === undefined || categoryCounts === null) {
+    return
+  }
+
+  if (!isRvtJob(job)) {
+    lifecycleLogger.warn(
+      {
+        ...buildRvtJobLogContext(job),
+        versionId,
+        ingestionId: ingestionId || null
+      },
+      'RVT_CONVERT ignoring categoryCounts for non-RVT conversion job'
+    )
+    return
+  }
+
+  try {
+    const verifyOwnership = verifyVersionOwnershipFactory({ db: projectDb })
+    const upsertBound = upsertBoundVersionCategoryCountsFactory({ db: projectDb })
+    const upsertPending = upsertPendingIngestionCategoryCountsFactory({ db: projectDb })
+    const insertUnverified = insertUnverifiedCategoryCountsFactory({ db: projectDb })
+
+    const trimmedVersionId = versionId.trim()
+    const trimmedIngestionId = ingestionId?.trim() || null
+    const isLatestPlaceholder = trimmedVersionId.toLowerCase() === 'latest'
+
+    if (trimmedIngestionId && isLatestPlaceholder) {
+      await upsertPending({
+        projectId: job.projectId,
+        modelId: job.modelId,
+        jobId: job.id,
+        ingestionId: trimmedIngestionId,
+        categoryCounts,
+        sourceFormat: 'rvt'
+      })
+      lifecycleLogger.info(
+        {
+          ...buildRvtJobLogContext(job),
+          ingestionId: trimmedIngestionId,
+          categoryCountKeys: Object.keys(categoryCounts).length
+        },
+        'RVT_CONVERT categoryCounts staged pending ingestion resolution'
+      )
+      return
+    }
+
+    const ownership = await verifyOwnership({
+      projectId: job.projectId,
+      modelId: job.modelId,
+      versionId: trimmedVersionId
+    })
+
+    if (ownership.ok) {
+      await upsertBound({
+        projectId: job.projectId,
+        modelId: job.modelId,
+        jobId: job.id,
+        ingestionId: trimmedIngestionId,
+        versionId: ownership.commitId,
+        categoryCounts,
+        sourceFormat: 'rvt'
+      })
+      lifecycleLogger.info(
+        {
+          ...buildRvtJobLogContext(job),
+          versionId: ownership.commitId,
+          ingestionId: trimmedIngestionId,
+          categoryCountKeys: Object.keys(categoryCounts).length
+        },
+        'RVT_CONVERT categoryCounts persisted for version'
+      )
+      return
+    }
+
+    if (trimmedIngestionId && ownership.reason === 'commit_not_found') {
+      await upsertPending({
+        projectId: job.projectId,
+        modelId: job.modelId,
+        jobId: job.id,
+        ingestionId: trimmedIngestionId,
+        categoryCounts,
+        sourceFormat: 'rvt'
+      })
+      lifecycleLogger.info(
+        {
+          ...buildRvtJobLogContext(job),
+          versionId: trimmedVersionId,
+          ingestionId: trimmedIngestionId,
+          categoryCountKeys: Object.keys(categoryCounts).length
+        },
+        'RVT_CONVERT categoryCounts staged pending ingestion version creation'
+      )
+      return
+    }
+
+    await insertUnverified({
+      projectId: job.projectId,
+      modelId: job.modelId,
+      jobId: job.id,
+      ingestionId: trimmedIngestionId,
+      categoryCounts,
+      verificationNote: ownership.detail,
+      sourceFormat: 'rvt'
+    })
+    lifecycleLogger.warn(
+      {
+        ...buildRvtJobLogContext(job),
+        versionId: trimmedVersionId,
+        ingestionId: trimmedIngestionId,
+        verificationReason: ownership.reason,
+        detail: ownership.detail
+      },
+      'RVT_CONVERT categoryCounts stored as unverified; refusing to guess latest version'
+    )
+  } catch (err) {
+    lifecycleLogger.warn(
+      {
+        ...buildRvtJobLogContext(job),
+        versionId,
+        ingestionId: ingestionId || null,
+        err
+      },
+      'RVT_CONVERT failed to persist categoryCounts; keeping upload success'
+    )
+  }
+}
+
 export const completeRvtConversionJob = async (
   params:
     | {
@@ -693,6 +857,10 @@ export const completeRvtConversionJob = async (
         status: 'success'
         externalTaskId?: string | null
         versionId: string
+        ingestionId?: string | null
+        categoryCounts?: CategoryCounts | null
+        categoryCountsError?: string
+        sourceCounts?: SourceDisciplineCounts | null
       }
     | {
         projectId: string
@@ -737,6 +905,28 @@ export const completeRvtConversionJob = async (
   }
 
   if (isTerminalRvtJob(job)) {
+    // Allow duplicate success results for the same succeeded job & version to replace
+    // the full categoryCounts snapshot (never accumulate, never touch failed jobs).
+    if (
+      params.status === 'success' &&
+      job.status === 'succeeded' &&
+      (params.categoryCounts !== undefined || params.categoryCountsError)
+    ) {
+      const targetVersionId =
+        params.versionId.trim().toLowerCase() === 'latest' && params.ingestionId
+          ? params.versionId
+          : job.versionId && params.versionId === job.versionId
+          ? job.versionId
+          : params.versionId
+      await persistRvtCategoryCountsSafely({
+        projectDb,
+        job,
+        versionId: targetVersionId,
+        ingestionId: params.ingestionId,
+        categoryCounts: params.categoryCounts,
+        categoryCountsError: params.categoryCountsError
+      })
+    }
     lifecycleLogger.info(
       params.status === 'success'
         ? {
@@ -758,6 +948,15 @@ export const completeRvtConversionJob = async (
     return job
   }
 
+  const isLatestPlaceholderWithIngestion =
+    params.status === 'success' &&
+    params.versionId.trim().toLowerCase() === 'latest' &&
+    !!params.ingestionId?.trim()
+  const persistedVersionId =
+    params.status === 'success' && !isLatestPlaceholderWithIngestion
+      ? params.versionId
+      : null
+
   const now = new Date()
   const updatedJob = await updateJob({
     id: params.taskId,
@@ -766,7 +965,7 @@ export const completeRvtConversionJob = async (
         ? {
             status: 'succeeded',
             externalTaskId: params.externalTaskId || job.externalTaskId,
-            versionId: params.versionId,
+            versionId: persistedVersionId,
             errorMessage: null,
             finishedAt: now,
             updater: serviceUpdater
@@ -798,7 +997,7 @@ export const completeRvtConversionJob = async (
         ? FileUploadConvertedStatus.Completed
         : FileUploadConvertedStatus.Error,
     convertedMessage: params.status === 'success' ? null : params.errorMessage,
-    convertedCommitId: params.status === 'success' ? params.versionId : null,
+    convertedCommitId: persistedVersionId,
     progressPercent: params.status === 'success' ? 100 : null,
     progressPhase: params.status === 'success' ? 'completed' : 'failed',
     progressMessage: params.status === 'success' ? '转换完成' : null
@@ -826,12 +1025,20 @@ export const completeRvtConversionJob = async (
       }
     })
   } else {
+    await persistRvtCategoryCountsSafely({
+      projectDb,
+      job: updatedJob || job,
+      versionId: params.versionId,
+      ingestionId: params.ingestionId,
+      categoryCounts: params.categoryCounts,
+      categoryCountsError: params.categoryCountsError
+    })
     await syncRelatedModelSyncTasksFromRvtJob({
       projectDb,
       job: updatedJob || job,
       patch: {
         status: 'speckle_converting',
-        versionId: params.versionId,
+        versionId: persistedVersionId,
         progressPercent: 100,
         progressPhase: 'completed',
         progressMessage: '转换完成',
@@ -845,15 +1052,18 @@ export const completeRvtConversionJob = async (
       projectDb,
       job: updatedJob || job
     })
-    triggerAutoModelValidation({
-      projectId: job.projectId,
-      modelId: job.modelId,
-      versionId: params.versionId,
-      fileUploadId: job.sourceFileId,
-      fileType: 'rvt',
-      userId: job.creator,
-      conversionTaskId: job.id
-    })
+    if (persistedVersionId) {
+      triggerAutoModelValidation({
+        projectId: job.projectId,
+        modelId: job.modelId,
+        versionId: persistedVersionId,
+        fileUploadId: job.sourceFileId,
+        fileType: resolveJobFileType(job.sourceFileName) || 'rvt',
+        userId: job.creator,
+        conversionTaskId: job.id,
+        ...(params.sourceCounts ? { sourceCounts: params.sourceCounts } : {})
+      })
+    }
   }
 
   lifecycleLogger.info(

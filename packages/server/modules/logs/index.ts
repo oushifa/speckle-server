@@ -4,6 +4,10 @@ import { moduleLogger } from '@/observability/logging'
 import { logsRouterFactory } from '@/modules/logs/rest/router'
 import { apiOperationLogMiddlewareFactory } from '@/modules/logs/rest/middleware'
 import { startLogWorker, stopLogQueue } from '@/modules/logs/services/queue'
+import {
+  startServiceStatusSampler,
+  stopServiceStatusSampler
+} from '@/modules/logs/services/serviceStatus'
 import { db } from '@/db/knex'
 import { scheduleExecutionFactory } from '@/modules/core/services/taskScheduler'
 import {
@@ -33,6 +37,7 @@ const logsModule: SpeckleModule = {
     await ensureLogMonthPartition({ eventTime: nextMonth })
 
     startLogWorker()
+    startServiceStatusSampler()
 
     const scheduleExecution = scheduleExecutionFactory({
       acquireTaskLock: acquireTaskLockFactory({ db }),
@@ -54,6 +59,7 @@ const logsModule: SpeckleModule = {
     )
   },
   shutdown: async () => {
+    stopServiceStatusSampler()
     scheduledTasks.forEach((task) => task.stop())
     await stopLogQueue()
   }

@@ -139,4 +139,165 @@ describe('RVT conversion progress websocket payload', () => {
 
     expect(payload).to.equal(null)
   })
+
+  it('distinguishes absent, null, empty object, and populated categoryCounts', () => {
+    const absent = parseRvtConversionResultMessage({
+      type: 'rvt_conversion_result',
+      taskId: 'job-absent',
+      status: 'success',
+      versionId: 'v-1'
+    })
+    expect(absent).to.not.have.property('categoryCounts')
+    expect(absent).to.not.have.property('categoryCountsError')
+
+    const nullState = parseRvtConversionResultMessage({
+      type: 'rvt_conversion_result',
+      taskId: 'job-null',
+      status: 'success',
+      versionId: 'v-2',
+      categoryCounts: null
+    })
+    expect(nullState).to.deep.equal({
+      type: 'rvt_conversion_result',
+      taskId: 'job-null',
+      status: 'success',
+      versionId: 'v-2',
+      categoryCounts: null
+    })
+
+    const emptySnapshot = parseRvtConversionResultMessage({
+      type: 'rvt_conversion_result',
+      taskId: 'job-empty',
+      status: 'success',
+      versionId: 'v-3',
+      categoryCounts: {}
+    })
+    expect(emptySnapshot).to.deep.equal({
+      type: 'rvt_conversion_result',
+      taskId: 'job-empty',
+      status: 'success',
+      versionId: 'v-3',
+      categoryCounts: {}
+    })
+
+    const populated = parseRvtConversionResultMessage({
+      type: 'rvt_conversion_result',
+      taskId: 'job-full',
+      status: 'success',
+      versionId: 'v-4',
+      categoryCounts: {
+        OST_Walls: 1256,
+        OST_Doors: 328,
+        OST_CustomCategory: 7
+      }
+    })
+    expect(populated).to.deep.equal({
+      type: 'rvt_conversion_result',
+      taskId: 'job-full',
+      status: 'success',
+      versionId: 'v-4',
+      categoryCounts: {
+        OST_Walls: 1256,
+        OST_Doors: 328,
+        OST_CustomCategory: 7
+      }
+    })
+  })
+
+  it('accepts packfile result with ingestionId and placeholder versionId latest', () => {
+    const payload = parseRvtConversionResultMessage({
+      type: 'rvt_conversion_result',
+      taskId: 'task-b',
+      status: 'success',
+      versionId: 'latest',
+      ingestionId: 'ingestion-b',
+      categoryCounts: { OST_Walls: 12 }
+    })
+
+    expect(payload).to.deep.equal({
+      type: 'rvt_conversion_result',
+      taskId: 'task-b',
+      status: 'success',
+      versionId: 'latest',
+      ingestionId: 'ingestion-b',
+      categoryCounts: { OST_Walls: 12 }
+    })
+  })
+
+  it('keeps upload success while reporting invalid categoryCounts reason', () => {
+    const cases = [
+      { ost_walls: 1 },
+      { Walls: 1 },
+      { OST_1Walls: 1 },
+      { OST_Walls: 0 },
+      { OST_Walls: -3 },
+      { OST_Walls: 1.5 },
+      { OST_Walls: '12' },
+      { OST_Walls: { nested: 1 } },
+      ['OST_Walls']
+    ]
+
+    for (const bad of cases) {
+      const payload = parseRvtConversionResultMessage({
+        type: 'rvt_conversion_result',
+        taskId: 'task-bad',
+        status: 'success',
+        versionId: 'v-ok',
+        categoryCounts: bad
+      })
+      expect(payload).to.not.equal(null)
+      expect(payload?.type).to.equal('rvt_conversion_result')
+      if (payload && payload.status === 'success') {
+        expect(payload.versionId).to.equal('v-ok')
+        expect(payload).to.not.have.property('categoryCounts')
+        expect(payload.categoryCountsError).to.be.a('string')
+      }
+    }
+  })
+
+  it('ignores categoryCounts and ingestionId on failed result messages', () => {
+    const payload = parseRvtConversionResultMessage({
+      type: 'rvt_conversion_result',
+      taskId: 'task-c',
+      status: 'failed',
+      errorMessage: '上传失败',
+      ingestionId: 'ing-c',
+      categoryCounts: { OST_Walls: 10 }
+    })
+
+    expect(payload).to.deep.equal({
+      type: 'rvt_conversion_result',
+      taskId: 'task-c',
+      status: 'failed',
+      errorMessage: '上传失败'
+    })
+  })
+
+  it('parses optional sourceCounts for non-RVT conversion jobs', () => {
+    const payload = parseRvtConversionResultMessage({
+      type: 'rvt_conversion_result',
+      taskId: 'task-nwd',
+      status: 'success',
+      versionId: 'v-nwd',
+      sourceCounts: {
+        architecture: 10,
+        structure: 4,
+        water: 2,
+        invalidKey: 99,
+        hvac: -1
+      }
+    })
+
+    expect(payload).to.deep.equal({
+      type: 'rvt_conversion_result',
+      taskId: 'task-nwd',
+      status: 'success',
+      versionId: 'v-nwd',
+      sourceCounts: {
+        architecture: 10,
+        structure: 4,
+        water: 2
+      }
+    })
+  })
 })

@@ -306,6 +306,7 @@ type Version {
   previewUrl: String!
   totalChildrenCount: Int
   parents: [String]
+  categoryCounts: JSONObject
 }
 
 type VersionCollection {

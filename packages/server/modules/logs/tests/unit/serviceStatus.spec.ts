@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import {
+  collectSystemMetrics,
   createServiceStatusChecker,
   summarizeServiceStatuses,
   type ServiceProbe,
@@ -148,6 +149,48 @@ describe('logs serviceStatus', () => {
       expect(byId.get('boom')?.message).to.equal('connection refused')
       expect(byId.get('slow')?.status).to.equal('unhealthy')
       expect(byId.get('slow')?.message).to.include('检测超时')
+    })
+
+    it('records history snapshots and respects minForceRefreshCooldownMs', async () => {
+      let calls = 0
+      const probes: ServiceProbe[] = [
+        {
+          id: 'api',
+          name: 'API',
+          category: 'core',
+          check: async () => {
+            calls += 1
+            return { status: 'healthy', message: `run-${calls}` }
+          }
+        }
+      ]
+
+      const check = createServiceStatusChecker({
+        probes,
+        cacheTtlMs: 10_000,
+        minForceRefreshCooldownMs: 5_000,
+        maxHistoryPoints: 2
+      })
+
+      const first = await check()
+      expect(first.cached).to.equal(false)
+      expect(first.history).to.have.lengthOf(1)
+      expect(first.history?.[0].services.api.status).to.equal('healthy')
+
+      const second = await check({ forceRefresh: true })
+      expect(second.cached).to.equal(true)
+      expect(calls).to.equal(1)
+      expect(second.history).to.have.lengthOf(1)
+    })
+
+    it('collects valid numeric system metrics', async () => {
+      const metrics = await collectSystemMetrics()
+      expect(metrics.cpu.coreCount).to.be.greaterThan(0)
+      expect(metrics.cpu.usagePct).to.be.within(0, 100)
+      expect(metrics.cpu.cores).to.have.lengthOf(metrics.cpu.coreCount)
+      expect(metrics.memory.totalBytes).to.be.greaterThan(0)
+      expect(metrics.memory.usagePct).to.be.within(0, 100)
+      expect(metrics.uptimeSeconds).to.be.at.least(0)
     })
   })
 })

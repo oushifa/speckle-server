@@ -24,8 +24,14 @@ import { uploadValidationArtifacts } from '@/modules/model-validation/services/s
 import type { RawSpeckleObject } from '@/modules/model-validation/services/geometry'
 import type {
   DeclaredDiscipline,
+  SourceCountsOrigin,
   SourceDisciplineCounts
 } from '@/modules/model-validation/services/types'
+import {
+  aggregateRvtCategoryCountsToSourceCounts,
+  loadIfcSourceCountsFromStorage
+} from '@/modules/model-validation/services/sourceParser'
+import { getVersionCategoryCountsFactory } from '@/modules/rvt-conversion/repositories/categoryCounts'
 import { NotFoundError } from '@/modules/shared/errors'
 
 const validationLogger = logger.child({ module: 'model-validation' })
@@ -195,7 +201,7 @@ const loadModelObjectsFromDb = async (params: {
   const rootRow = await getObject(params.objectId, params.projectId)
   if (!rootRow?.data) {
     throw new NotFoundError(
-      `Speckle root object ${params.objectId} not found in project ${params.projectId}`
+      `SRJ BIM root object ${params.objectId} not found in project ${params.projectId}`
     )
   }
 
@@ -279,6 +285,76 @@ export const executeValidationReport = async (
       allObjects
     })
 
+    // Resolve sourceCounts & raw categoryCounts for Section 1.3 reconciliation.
+    let resolvedSourceCounts: SourceDisciplineCounts | null = report.sourceCounts ?? null
+    let resolvedSourceCategoryCounts: Record<string, number> | null = null
+    let resolvedSourceOrigin: SourceCountsOrigin | null = resolvedSourceCounts
+      ? 'worker_reported'
+      : null
+    let resolvedExcludedSourceAux: number | null = null
+
+    if (report.versionId) {
+      try {
+        const getVersionCategoryCounts = getVersionCategoryCountsFactory({
+          db: projectDb
+        })
+        const rvtCategoryCounts = await getVersionCategoryCounts({
+          projectId: params.projectId,
+          versionId: report.versionId
+        })
+        if (rvtCategoryCounts !== null) {
+          const aggregated = aggregateRvtCategoryCountsToSourceCounts(rvtCategoryCounts)
+          resolvedSourceCategoryCounts = aggregated.categoryCounts
+          resolvedExcludedSourceAux = aggregated.excludedAuxiliaryCount
+          if (!resolvedSourceCounts) {
+            resolvedSourceCounts = aggregated.sourceCounts
+            resolvedSourceOrigin = 'rvt_worker'
+          }
+        }
+      } catch (err) {
+        validationLogger.warn(
+          {
+            err: ensureError(err),
+            projectId: params.projectId,
+            reportId: params.reportId,
+            versionId: report.versionId
+          },
+          'Failed to load RVT version categoryCounts for validation reconciliation'
+        )
+      }
+    }
+
+    const normalizedExt = (
+      report.fileFormat ||
+      report.modelName.slice(report.modelName.lastIndexOf('.') + 1) ||
+      ''
+    )
+      .replace(/^\./, '')
+      .toLowerCase()
+
+    if (!resolvedSourceCounts && normalizedExt === 'ifc' && report.fileUploadId) {
+      try {
+        const parsedIfc = await loadIfcSourceCountsFromStorage({
+          projectId: params.projectId,
+          fileUploadId: report.fileUploadId
+        })
+        resolvedSourceCounts = parsedIfc.sourceCounts
+        resolvedSourceCategoryCounts = parsedIfc.categoryCounts
+        resolvedExcludedSourceAux = parsedIfc.excludedAuxiliaryCount
+        resolvedSourceOrigin = 'ifc_local_parse'
+      } catch (err) {
+        validationLogger.warn(
+          {
+            err: ensureError(err),
+            projectId: params.projectId,
+            reportId: params.reportId,
+            fileUploadId: report.fileUploadId
+          },
+          'Failed to locally parse IFC source file for validation reconciliation'
+        )
+      }
+    }
+
     const validationResult = runModelValidation(extracted, {
       reportNo: report.reportNo,
       modelName: report.modelName,
@@ -293,7 +369,10 @@ export const executeValidationReport = async (
         params.conversionTaskId || report.fileUploadId || report.versionId,
       declaredDiscipline: report.declaredDiscipline,
       platformInfo: params.platformInfo || undefined,
-      sourceCounts: report.sourceCounts,
+      sourceCounts: resolvedSourceCounts,
+      sourceCategoryCounts: resolvedSourceCategoryCounts,
+      sourceCountsOrigin: resolvedSourceOrigin,
+      excludedSourceAuxiliaryCount: resolvedExcludedSourceAux,
       enableTopologyCheck: params.enableTopologyCheck
     })
 
@@ -321,6 +400,7 @@ export const executeValidationReport = async (
       reportId: params.reportId,
       patch: {
         status: 'succeeded',
+        sourceCounts: resolvedSourceCounts,
         durationMs: totalDurationMs,
         totalElements: validationResult.summary.metadata.totalElements,
         passedChecks: validationResult.summary.overview.passedCount,
@@ -444,8 +524,10 @@ export const createAndRunModelValidation = async (
 const isAutoValidationEnabled = (): boolean =>
   process.env.FF_AUTO_MODEL_VALIDATION_ENABLED !== 'false'
 
+const AUTO_VALIDATION_EXTENSIONS = new Set(['rvt', 'ifc', 'skp', 'nwd', 'nwc'])
+
 /**
- * Fire-and-forget trigger called after RVT / IFC file import succeeds.
+ * Fire-and-forget trigger called after RVT / IFC / SKP / NWD / NWC file import succeeds.
  * Never throws or blocks the primary import / DTP sync pipeline.
  */
 export const triggerAutoModelValidation = (params: {
@@ -456,11 +538,12 @@ export const triggerAutoModelValidation = (params: {
   fileType?: string | null
   userId?: string | null
   conversionTaskId?: string | null
+  sourceCounts?: SourceDisciplineCounts | null
 }): void => {
   if (!isAutoValidationEnabled()) return
 
   const ext = (params.fileType || '').replace(/^\./, '').toLowerCase()
-  if (ext && !['rvt', 'ifc'].includes(ext)) return
+  if (ext && !AUTO_VALIDATION_EXTENSIONS.has(ext)) return
 
   void createAndRunModelValidation({
     projectId: params.projectId,
@@ -468,6 +551,7 @@ export const triggerAutoModelValidation = (params: {
     versionId: params.versionId,
     fileUploadId: params.fileUploadId,
     declaredDiscipline: 'auto',
+    sourceCounts: params.sourceCounts ?? null,
     runAsync: true,
     userId: params.userId || 'model-validation-auto',
     conversionTaskId: params.conversionTaskId

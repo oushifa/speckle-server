@@ -34,21 +34,21 @@ const escapeXml = (text: string): string =>
 const replaceCellText = (
   cellXml: string,
   newText: string,
-  options?: { faultHighlight?: boolean; statusColor?: 'pass' | 'error' | 'warn' }
+  options?: { faultHighlight?: boolean; statusColor?: 'pass' | 'error' | 'warn' | 'info' }
 ): string => {
   let updated = cellXml
 
-  // Apply optional fault cell shading (red soft fill FDECEC)
+  // Apply optional fault cell shading (soft amber fill FEF3C7)
   if (options?.faultHighlight) {
     if (/<w:shd\b[^>]*\/>/.test(updated)) {
       updated = updated.replace(
         /<w:shd\b[^>]*\/>/,
-        '<w:shd w:val="clear" w:color="auto" w:fill="FDECEC"/>'
+        '<w:shd w:val="clear" w:color="auto" w:fill="FEF3C7"/>'
       )
     } else if (/<\/w:tcPr>/.test(updated)) {
       updated = updated.replace(
         '</w:tcPr>',
-        '<w:shd w:val="clear" w:color="auto" w:fill="FDECEC"/></w:tcPr>'
+        '<w:shd w:val="clear" w:color="auto" w:fill="FEF3C7"/></w:tcPr>'
       )
     }
   }
@@ -60,9 +60,11 @@ const replaceCellText = (
   let rPr = rPrMatch ? rPrMatch[0] : ''
 
   const colorHex = options?.faultHighlight
-    ? 'B42318'
+    ? '92400E'
+    : options?.statusColor === 'info'
+    ? '175CD3'
     : options?.statusColor === 'error'
-    ? 'B42318'
+    ? 'B54708'
     : options?.statusColor === 'warn'
     ? 'B54708'
     : options?.statusColor === 'pass'
@@ -114,7 +116,7 @@ const updateRowCells = (
     | {
         text: string
         faultHighlight?: boolean
-        statusColor?: 'pass' | 'error' | 'warn'
+        statusColor?: 'pass' | 'error' | 'warn' | 'info'
       }
   >
 ): string => {
@@ -167,16 +169,14 @@ const updateTableRows = (
   return prefix + updatedRows.join('') + suffix
 }
 
-const statusToColor = (status: string): 'pass' | 'error' | 'warn' | undefined => {
+const statusToColor = (
+  status: string
+): 'pass' | 'error' | 'warn' | 'info' | undefined => {
   if (status === '通过') return 'pass'
+  if (status.includes('混入')) return 'info'
   if (
     status.includes('有差异') ||
     status.includes('有问题') ||
-    status.includes('混入')
-  ) {
-    return 'error'
-  }
-  if (
     status.includes('有提示') ||
     status.includes('待核查') ||
     status.includes('未提供')
@@ -278,6 +278,7 @@ const fillDocumentXml = (docXml: string, summary: ValidationSummary): string => 
       const rowIdx = idx + 1
       if (!out[rowIdx]) return
       out[rowIdx] = updateRowCells(out[rowIdx], {
+        0: String(idx + 1),
         4: ov.checkedCount,
         5: ov.issueCount,
         6: { text: ov.status, statusColor: statusToColor(ov.status) }
@@ -398,7 +399,7 @@ const fillDocumentXml = (docXml: string, summary: ValidationSummary): string => 
         | {
             text: string
             faultHighlight?: boolean
-            statusColor?: 'pass' | 'error' | 'warn'
+            statusColor?: 'pass' | 'error' | 'warn' | 'info'
           }
       > = {
         0: storey.level
@@ -414,7 +415,7 @@ const fillDocumentXml = (docXml: string, summary: ValidationSummary): string => 
       updates[7] = String(storey.total)
       updates[8] =
         storey.faultDisciplines.length > 0
-          ? { text: storey.status, statusColor: 'error' }
+          ? { text: storey.status, statusColor: 'warn' }
           : { text: storey.status, statusColor: 'pass' }
       dynamicRows.push(updateRowCells(cleanTemplateRow, updates))
     }

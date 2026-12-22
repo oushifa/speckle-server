@@ -22,3 +22,21 @@ export const RvtConversionJobs = buildTableHelper('rvt_conversion_jobs', [
   'createdAt',
   'updatedAt'
 ])
+
+export const RvtVersionCategoryCounts = buildTableHelper(
+  'rvt_version_category_counts',
+  [
+    'id',
+    'projectId',
+    'modelId',
+    'jobId',
+    'ingestionId',
+    'versionId',
+    'status',
+    'categoryCounts',
+    'sourceFormat',
+    'verificationNote',
+    'createdAt',
+    'updatedAt'
+  ]
+)

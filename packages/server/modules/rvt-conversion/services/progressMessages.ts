@@ -1,3 +1,12 @@
+import {
+  parseCategoryCounts,
+  type CategoryCounts
+} from '@/modules/rvt-conversion/services/categoryCounts'
+import {
+  DISCIPLINE_KEYS,
+  type SourceDisciplineCounts
+} from '@/modules/model-validation/services/types'
+
 export type RvtConversionAckMessage = {
   type: 'rvt_conversion_ack'
   taskId: string
@@ -25,6 +34,10 @@ export type RvtConversionResultMessage =
       status: 'success'
       externalTaskId?: string
       versionId: string
+      ingestionId?: string
+      categoryCounts?: CategoryCounts | null
+      categoryCountsError?: string
+      sourceCounts?: SourceDisciplineCounts | null
     }
   | {
       type: 'rvt_conversion_result'
@@ -51,6 +64,26 @@ const isValidProgress = (value: unknown): value is number =>
 
 const isValidCounter = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0
+
+const parseOptionalSourceCounts = (raw: unknown): SourceDisciplineCounts | null => {
+  if (!isRecord(raw) || Array.isArray(raw)) return null
+  const out: SourceDisciplineCounts = {}
+  let hasAny = false
+  for (const key of DISCIPLINE_KEYS) {
+    const val = raw[key]
+    if (
+      typeof val === 'number' &&
+      Number.isFinite(val) &&
+      Number.isInteger(val) &&
+      Number.isSafeInteger(val) &&
+      val >= 0
+    ) {
+      out[key] = val
+      hasAny = true
+    }
+  }
+  return hasAny ? out : null
+}
 
 export const parseRvtConversionAckMessage = (raw: unknown): RvtConversionAckMessage | null => {
   let payload: unknown = raw
@@ -161,13 +194,27 @@ export const parseRvtConversionResultMessage = (
 
   if (payload.status === 'success') {
     if (!isNonEmptyString(payload.versionId)) return null
+    const ingestionId = isNonEmptyString(payload.ingestionId)
+      ? payload.ingestionId.trim()
+      : undefined
+    const categoryCountsResult = parseCategoryCounts(payload.categoryCounts)
+    const sourceCounts = parseOptionalSourceCounts(payload.sourceCounts)
     return {
       type: 'rvt_conversion_result',
       taskId: payload.taskId,
       ...(payload.projectId ? { projectId: payload.projectId } : {}),
       status: 'success',
       ...(payload.externalTaskId ? { externalTaskId: payload.externalTaskId } : {}),
-      versionId: payload.versionId
+      versionId: payload.versionId,
+      ...(ingestionId ? { ingestionId } : {}),
+      ...(categoryCountsResult.state === 'null'
+        ? { categoryCounts: null }
+        : categoryCountsResult.state === 'valid'
+        ? { categoryCounts: categoryCountsResult.value }
+        : categoryCountsResult.state === 'invalid'
+        ? { categoryCountsError: categoryCountsResult.reason }
+        : {}),
+      ...(sourceCounts ? { sourceCounts } : {})
     }
   }
 

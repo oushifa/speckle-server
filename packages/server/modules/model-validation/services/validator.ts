@@ -1559,7 +1559,7 @@ export const runModelValidation = (
 
   const overviewRows: OverviewRow[] = [
     {
-      seq: '0',
+      seq: '1',
       module: '转换兜底',
       checkName: '1.3 导入前后构件数量对账',
       attribute: '必做',
@@ -1570,7 +1570,7 @@ export const runModelValidation = (
       passed: reconPassed
     },
     {
-      seq: '1',
+      seq: '2',
       module: '数据一致性',
       checkName: '2.1 基础属性完整性（3 项必检）',
       attribute: '必做',
@@ -1581,7 +1581,7 @@ export const runModelValidation = (
       passed: check1Errors === 0
     },
     {
-      seq: '2',
+      seq: '3',
       module: '数据一致性',
       checkName: '2.2 系统一致性（无系统/空系统/大类冲突）',
       attribute: '必做',
@@ -1592,7 +1592,7 @@ export const runModelValidation = (
       passed: check2Errors === 0
     },
     {
-      seq: '3',
+      seq: '4',
       module: '数据一致性',
       checkName: '2.3 专业归类一致性（原生领域映射）',
       attribute: '必做',
@@ -1608,7 +1608,7 @@ export const runModelValidation = (
       passed: disciplineErrorCount === 0 && disciplineWarningCount === 0
     },
     {
-      seq: '4',
+      seq: '5',
       module: '数据一致性',
       checkName: '2.4 技术命名底线（仅校实际引用对象）',
       attribute: '必做',
@@ -1619,7 +1619,7 @@ export const runModelValidation = (
       passed: check4Errors === 0
     },
     {
-      seq: '5',
+      seq: '6',
       module: '空间关系',
       checkName: '3.1 重复构件（容差 ≤ 5mm）',
       attribute: '必做',
@@ -1630,7 +1630,7 @@ export const runModelValidation = (
       passed: check5Groups === 0
     },
     {
-      seq: '6',
+      seq: '7',
       module: '空间关系',
       checkName: '3.2 专业与系统空间分布（楼层断层）',
       attribute: '必做',
@@ -1641,7 +1641,7 @@ export const runModelValidation = (
       passed: storeyFaultCount === 0
     },
     {
-      seq: '7',
+      seq: '8',
       module: '空间关系',
       checkName: '3.3 空间几何异常（+双重判定断链选配）',
       attribute: '几何必做',
@@ -1761,7 +1761,7 @@ export const runModelValidation = (
         ? '.ifc'
         : extracted.sourceFormat === 'revit'
         ? '.rvt'
-        : 'Speckle'),
+        : 'SRJ BIM'),
     metadata.fileSizeBytes ? formatFileSize(metadata.fileSizeBytes) : null
   ]
     .filter(Boolean)
@@ -1802,7 +1802,7 @@ export const runModelValidation = (
       connectorModeDisplay,
       platformInfoDisplay:
         metadata.platformInfo ||
-        `Speckle Server (${extracted.sourceFormat.toUpperCase()} / units=${
+        `SRJ BIM (${extracted.sourceFormat.toUpperCase()} / units=${
           extracted.rootUnits
         })`,
       ruleTypeDisplay: '基础通用校验',
@@ -1818,6 +1818,15 @@ export const runModelValidation = (
     },
     reconciliation: {
       hasSourceCounts,
+      ...(metadata.sourceCountsOrigin !== undefined
+        ? { sourceCountsOrigin: metadata.sourceCountsOrigin }
+        : {}),
+      ...(metadata.sourceCategoryCounts !== undefined
+        ? { sourceCategoryCounts: metadata.sourceCategoryCounts }
+        : {}),
+      ...(metadata.excludedSourceAuxiliaryCount !== undefined
+        ? { excludedSourceAuxiliaryCount: metadata.excludedSourceAuxiliaryCount }
+        : {}),
       rows: reconciliationRows,
       totalSourceCount,
       totalPlatformCount: totalElements,

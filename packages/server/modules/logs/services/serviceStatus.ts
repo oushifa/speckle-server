@@ -1,3 +1,5 @@
+import os from 'os'
+import { statfs } from 'fs/promises'
 import { HeadBucketCommand } from '@aws-sdk/client-s3'
 import type { Knex } from 'knex'
 import { db } from '@/db/knex'
@@ -32,6 +34,77 @@ export type ServiceStatusItem = {
   checkedAt: string
 }
 
+export type SystemCpuCoreMetric = {
+  core: number
+  usagePct: number
+}
+
+export type SystemMetricsSnapshot = {
+  timestamp: string
+  uptimeSeconds: number
+  hostUptimeSeconds: number
+  cpu: {
+    usagePct: number
+    coreCount: number
+    cores: SystemCpuCoreMetric[]
+    loadAvg1m: number
+    loadAvg5m: number
+    loadAvg15m: number
+  }
+  memory: {
+    totalBytes: number
+    usedBytes: number
+    freeBytes: number
+    usagePct: number
+    processRssBytes: number
+    processHeapUsedBytes: number
+    processHeapTotalBytes: number
+  }
+  disk: {
+    totalBytes: number
+    usedBytes: number
+    freeBytes: number
+    usagePct: number
+  } | null
+}
+
+export type ServiceStatusHistoryPoint = {
+  timestamp: string
+  overallStatus: 'healthy' | 'degraded' | 'unhealthy'
+  counts: {
+    total: number
+    healthy: number
+    degraded: number
+    unhealthy: number
+    disabled: number
+  }
+  services: Record<
+    string,
+    {
+      status: ServiceHealthStatus
+      latencyMs: number | null
+    }
+  >
+  system?: {
+    cpuUsagePct: number
+    cpuCores: number[]
+    coreCount: number
+    loadAvg1m: number
+    loadAvg5m: number
+    loadAvg15m: number
+    memTotalBytes: number
+    memUsedBytes: number
+    memFreeBytes: number
+    memUsagePct: number
+    processRssBytes: number
+    processHeapUsedBytes: number
+    diskTotalBytes: number | null
+    diskUsedBytes: number | null
+    diskFreeBytes: number | null
+    diskUsagePct: number | null
+  }
+}
+
 export type ServiceStatusSummary = {
   overallStatus: 'healthy' | 'degraded' | 'unhealthy'
   checkedAt: string
@@ -44,6 +117,8 @@ export type ServiceStatusSummary = {
     disabled: number
   }
   services: ServiceStatusItem[]
+  system?: SystemMetricsSnapshot
+  history?: ServiceStatusHistoryPoint[]
 }
 
 export type ServiceProbe = {
@@ -60,7 +135,155 @@ export type ServiceProbe = {
 
 const DEFAULT_PROBE_TIMEOUT_MS = 3000
 const DEFAULT_CACHE_TTL_MS = 15_000
+const DEFAULT_FORCE_REFRESH_COOLDOWN_MS = 2_000
+const DEFAULT_MAX_HISTORY_POINTS = 720
+const DEFAULT_SAMPLER_INTERVAL_MS = 30_000
 const STALE_QUEUED_THRESHOLD_MINUTES = 5
+
+type CpuTimesSnapshot = {
+  idle: number
+  total: number
+}
+
+const clampPct = (value: number): number => {
+  if (!Number.isFinite(value)) return 0
+  return Math.round(Math.min(100, Math.max(0, value)) * 10) / 10
+}
+
+const round2 = (value: number): number => {
+  if (!Number.isFinite(value)) return 0
+  return Math.round(value * 100) / 100
+}
+
+const readCpuTimes = (): CpuTimesSnapshot[] =>
+  os.cpus().map((cpu) => {
+    const t = cpu.times
+    const total = t.user + t.nice + t.sys + t.idle + t.irq
+    return { idle: t.idle, total }
+  })
+
+let prevCpuTimes: CpuTimesSnapshot[] | null = null
+
+export const collectSystemMetrics = async (): Promise<SystemMetricsSnapshot> => {
+  const currentCpuTimes = readCpuTimes()
+  const baseCpuTimes =
+    prevCpuTimes && prevCpuTimes.length === currentCpuTimes.length ? prevCpuTimes : null
+
+  const cores: SystemCpuCoreMetric[] = currentCpuTimes.map((cur, idx) => {
+    const prev = baseCpuTimes?.[idx]
+    const totalDiff = prev ? cur.total - prev.total : cur.total
+    const idleDiff = prev ? cur.idle - prev.idle : cur.idle
+    const usagePct = totalDiff > 0 ? ((totalDiff - idleDiff) / totalDiff) * 100 : 0
+    return {
+      core: idx,
+      usagePct: clampPct(usagePct)
+    }
+  })
+
+  let totalAll = 0
+  let idleAll = 0
+  for (let i = 0; i < currentCpuTimes.length; i++) {
+    const cur = currentCpuTimes[i]
+    const prev = baseCpuTimes?.[i]
+    totalAll += prev ? cur.total - prev.total : cur.total
+    idleAll += prev ? cur.idle - prev.idle : cur.idle
+  }
+  const cpuUsagePct = totalAll > 0 ? clampPct(((totalAll - idleAll) / totalAll) * 100) : 0
+  prevCpuTimes = currentCpuTimes
+
+  const [loadAvg1m, loadAvg5m, loadAvg15m] = os.loadavg()
+
+  const totalBytes = os.totalmem()
+  const freeBytes = os.freemem()
+  const usedBytes = Math.max(0, totalBytes - freeBytes)
+  const memUsagePct = totalBytes > 0 ? clampPct((usedBytes / totalBytes) * 100) : 0
+  const procMem = process.memoryUsage()
+
+  let disk: SystemMetricsSnapshot['disk'] = null
+  try {
+    const fsStats = await statfs('/')
+    const blockSize = Number(fsStats.bsize)
+    const diskTotal = Math.max(0, Number(fsStats.blocks) * blockSize)
+    const diskFree = Math.max(0, Number(fsStats.bavail) * blockSize)
+    const diskUsed = Math.max(0, diskTotal - diskFree)
+    if (diskTotal > 0) {
+      disk = {
+        totalBytes: diskTotal,
+        usedBytes: diskUsed,
+        freeBytes: diskFree,
+        usagePct: clampPct((diskUsed / diskTotal) * 100)
+      }
+    }
+  } catch {
+    disk = null
+  }
+
+  return {
+    timestamp: new Date().toISOString(),
+    uptimeSeconds: Math.max(0, Math.floor(process.uptime())),
+    hostUptimeSeconds: Math.max(0, Math.floor(os.uptime())),
+    cpu: {
+      usagePct: cpuUsagePct,
+      coreCount: cores.length || 1,
+      cores,
+      loadAvg1m: round2(loadAvg1m),
+      loadAvg5m: round2(loadAvg5m),
+      loadAvg15m: round2(loadAvg15m)
+    },
+    memory: {
+      totalBytes,
+      usedBytes,
+      freeBytes,
+      usagePct: memUsagePct,
+      processRssBytes: procMem.rss,
+      processHeapUsedBytes: procMem.heapUsed,
+      processHeapTotalBytes: procMem.heapTotal
+    },
+    disk
+  }
+}
+
+const buildHistoryPoint = (
+  summary: ServiceStatusSummary,
+  system?: SystemMetricsSnapshot
+): ServiceStatusHistoryPoint => {
+  const services: ServiceStatusHistoryPoint['services'] = {}
+  for (const svc of summary.services) {
+    services[svc.id] = {
+      status: svc.status,
+      latencyMs: svc.latencyMs
+    }
+  }
+
+  return {
+    timestamp: summary.checkedAt,
+    overallStatus: summary.overallStatus,
+    counts: { ...summary.counts },
+    services,
+    ...(system
+      ? {
+          system: {
+            cpuUsagePct: system.cpu.usagePct,
+            cpuCores: system.cpu.cores.map((c) => c.usagePct),
+            coreCount: system.cpu.coreCount,
+            loadAvg1m: system.cpu.loadAvg1m,
+            loadAvg5m: system.cpu.loadAvg5m,
+            loadAvg15m: system.cpu.loadAvg15m,
+            memTotalBytes: system.memory.totalBytes,
+            memUsedBytes: system.memory.usedBytes,
+            memFreeBytes: system.memory.freeBytes,
+            memUsagePct: system.memory.usagePct,
+            processRssBytes: system.memory.processRssBytes,
+            processHeapUsedBytes: system.memory.processHeapUsedBytes,
+            diskTotalBytes: system.disk ? system.disk.totalBytes : null,
+            diskUsedBytes: system.disk ? system.disk.usedBytes : null,
+            diskFreeBytes: system.disk ? system.disk.freeBytes : null,
+            diskUsagePct: system.disk ? system.disk.usagePct : null
+          }
+        }
+      : {})
+  }
+}
 
 let cachedQueueDb: Knex | null = null
 let cachedQueueDbUri: string | null = null
@@ -138,10 +361,32 @@ export const summarizeServiceStatuses = (
 export const createServiceStatusChecker = (deps: {
   probes: ServiceProbe[]
   cacheTtlMs?: number
+  minForceRefreshCooldownMs?: number
+  maxHistoryPoints?: number
+  collectSystem?: () => Promise<SystemMetricsSnapshot>
 }) => {
   const cacheTtlMs = deps.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS
-  let cachedEntry: { summary: ServiceStatusSummary; expiresAt: number } | null = null
+  const minForceRefreshCooldownMs = deps.minForceRefreshCooldownMs ?? 0
+  const maxHistoryPoints = deps.maxHistoryPoints ?? DEFAULT_MAX_HISTORY_POINTS
+  let cachedEntry: {
+    summary: ServiceStatusSummary
+    cachedAt: number
+    expiresAt: number
+  } | null = null
   let inFlightPromise: Promise<ServiceStatusSummary> | null = null
+  const history: ServiceStatusHistoryPoint[] = []
+
+  const filterHistory = (rangeMinutes?: number): ServiceStatusHistoryPoint[] => {
+    if (!rangeMinutes || !Number.isFinite(rangeMinutes) || rangeMinutes <= 0) {
+      return [...history]
+    }
+    const cutoff = Date.now() - rangeMinutes * 60_000
+    const filtered = history.filter((p) => {
+      const ts = Date.parse(p.timestamp)
+      return Number.isFinite(ts) && ts >= cutoff
+    })
+    return filtered.length > 0 ? filtered : history.slice(-1)
+  }
 
   const runProbe = async (probe: ServiceProbe): Promise<ServiceStatusItem> => {
     const start = Date.now()
@@ -175,28 +420,60 @@ export const createServiceStatusChecker = (deps: {
     }
   }
 
-  return async (params?: { forceRefresh?: boolean }): Promise<ServiceStatusSummary> => {
+  return async (params?: {
+    forceRefresh?: boolean
+    rangeMinutes?: number
+    includeHistory?: boolean
+  }): Promise<ServiceStatusSummary> => {
     const forceRefresh = Boolean(params?.forceRefresh)
+    const includeHistory = params?.includeHistory !== false
     const now = Date.now()
 
-    if (!forceRefresh && cachedEntry && cachedEntry.expiresAt > now) {
+    const canServeCache =
+      cachedEntry &&
+      ((!forceRefresh && cachedEntry.expiresAt > now) ||
+        (forceRefresh &&
+          minForceRefreshCooldownMs > 0 &&
+          now - cachedEntry.cachedAt < minForceRefreshCooldownMs))
+
+    if (canServeCache && cachedEntry) {
       return {
         ...cachedEntry.summary,
-        cached: true
+        cached: true,
+        ...(includeHistory ? { history: filterHistory(params?.rangeMinutes) } : {})
       }
     }
 
     if (!forceRefresh && inFlightPromise) {
-      return await inFlightPromise
+      const res = await inFlightPromise
+      return {
+        ...res,
+        ...(includeHistory ? { history: filterHistory(params?.rangeMinutes) } : {})
+      }
     }
 
     const execution = (async () => {
-      const results = await Promise.all(deps.probes.map((probe) => runProbe(probe)))
+      const [results, system] = await Promise.all([
+        Promise.all(deps.probes.map((probe) => runProbe(probe))),
+        deps.collectSystem ? deps.collectSystem().catch(() => undefined) : Promise.resolve(undefined)
+      ])
       const checkedAt = new Date().toISOString()
-      const summary = summarizeServiceStatuses(results, checkedAt, false)
+      const baseSummary = summarizeServiceStatuses(results, checkedAt, false)
+      const summary: ServiceStatusSummary = {
+        ...baseSummary,
+        ...(system ? { system } : {})
+      }
+
+      history.push(buildHistoryPoint(summary, system))
+      if (history.length > maxHistoryPoints) {
+        history.splice(0, history.length - maxHistoryPoints)
+      }
+
+      const doneAt = Date.now()
       cachedEntry = {
         summary,
-        expiresAt: Date.now() + cacheTtlMs
+        cachedAt: doneAt,
+        expiresAt: doneAt + cacheTtlMs
       }
       return summary
     })()
@@ -206,7 +483,11 @@ export const createServiceStatusChecker = (deps: {
     }
 
     try {
-      return await execution
+      const res = await execution
+      return {
+        ...res,
+        ...(includeHistory ? { history: filterHistory(params?.rangeMinutes) } : {})
+      }
     } finally {
       if (inFlightPromise === execution) {
         inFlightPromise = null
@@ -616,5 +897,31 @@ export const defaultServiceProbes: ServiceProbe[] = [
 
 export const getSystemServiceStatus = createServiceStatusChecker({
   probes: defaultServiceProbes,
-  cacheTtlMs: DEFAULT_CACHE_TTL_MS
+  cacheTtlMs: DEFAULT_CACHE_TTL_MS,
+  minForceRefreshCooldownMs: DEFAULT_FORCE_REFRESH_COOLDOWN_MS,
+  maxHistoryPoints: DEFAULT_MAX_HISTORY_POINTS,
+  collectSystem: collectSystemMetrics
 })
+
+let samplerTimer: NodeJS.Timeout | null = null
+
+export const startServiceStatusSampler = (
+  intervalMs: number = DEFAULT_SAMPLER_INTERVAL_MS
+) => {
+  if (samplerTimer) return
+  void getSystemServiceStatus({ forceRefresh: false, includeHistory: false }).catch(
+    () => undefined
+  )
+  samplerTimer = setInterval(() => {
+    void getSystemServiceStatus({ forceRefresh: false, includeHistory: false }).catch(
+      () => undefined
+    )
+  }, intervalMs)
+  samplerTimer.unref?.()
+}
+
+export const stopServiceStatusSampler = () => {
+  if (!samplerTimer) return
+  clearInterval(samplerTimer)
+  samplerTimer = null
+}

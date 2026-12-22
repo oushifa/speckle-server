@@ -313,7 +313,25 @@ export const initRvtConversionWsServer = () => {
                     projectId: message.projectId || null,
                     externalTaskId: message.externalTaskId || null,
                     status: message.status,
-                    versionId: message.versionId
+                    versionId: message.versionId,
+                    ingestionId: message.ingestionId || null,
+                    hasCategoryCounts: message.categoryCounts !== undefined,
+                    categoryCountsState:
+                      message.categoryCountsError
+                        ? 'invalid'
+                        : message.categoryCounts === undefined
+                        ? 'absent'
+                        : message.categoryCounts === null
+                        ? 'null'
+                        : 'valid',
+                    categoryCountKeys:
+                      message.categoryCounts && typeof message.categoryCounts === 'object'
+                        ? Object.keys(message.categoryCounts).length
+                        : null,
+                    ...(message.categoryCountsError
+                      ? { categoryCountsError: message.categoryCountsError }
+                      : {}),
+                    hasSourceCounts: !!message.sourceCounts
                   }
                 : {
                     workerId,
@@ -341,7 +359,17 @@ export const initRvtConversionWsServer = () => {
                     taskId: message.taskId,
                     status: 'success',
                     externalTaskId: message.externalTaskId || null,
-                    versionId: message.versionId
+                    versionId: message.versionId,
+                    ...(message.ingestionId ? { ingestionId: message.ingestionId } : {}),
+                    ...(message.categoryCounts !== undefined
+                      ? { categoryCounts: message.categoryCounts }
+                      : {}),
+                    ...(message.categoryCountsError
+                      ? { categoryCountsError: message.categoryCountsError }
+                      : {}),
+                    ...(message.sourceCounts
+                      ? { sourceCounts: message.sourceCounts }
+                      : {})
                   }
                 : {
                     projectId,

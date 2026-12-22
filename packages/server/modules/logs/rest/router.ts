@@ -156,9 +156,14 @@ export const logsRouterFactory = (): Router => {
     return res.status(200).send({ items: events, total: totalCount, page, pageSize })
   })
 
-  app.get('/api/v1/logs/service-status', requireAuth, async (req, res) => {
+  app.get('/api/v1/logs/service-status', async (req, res) => {
     const forceRefresh = req.query.refresh === 'true'
-    const summary = await getSystemServiceStatus({ forceRefresh })
+    const rawRange = Number(req.query.range)
+    const rangeMinutes =
+      Number.isFinite(rawRange) && rawRange > 0
+        ? Math.min(Math.max(Math.floor(rawRange), 5), 1440)
+        : undefined
+    const summary = await getSystemServiceStatus({ forceRefresh, rangeMinutes })
     return res.status(200).send(summary)
   })
 
