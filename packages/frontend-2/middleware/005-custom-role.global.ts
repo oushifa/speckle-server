@@ -43,7 +43,10 @@ const PROJECT_SUBPATH_MENU_MAPPING: Record<string, string | string[]> = {
   'work-valuation/monthly-measurement': 'monthly-valuation',
   'work-valuation/safety-measure': 'safety-civilization',
   'archive/model-to-site': 'archives-list',
-  'archive/archives': 'archives-borrow'
+  'archive/archives': 'archives-borrow',
+  'config-center/main-material': 'main-material',
+  'config-center/prepayment-item': 'prepayment-item',
+  'config-center/component-procedure': 'component-procedure'
 }
 
 export default defineNuxtRouteMiddleware(async (to) => {

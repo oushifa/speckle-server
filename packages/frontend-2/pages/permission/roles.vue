@@ -1095,6 +1095,15 @@ const projectMenuTree = [
       { id: 'archives-list', label: '卷宗目录' },
       { id: 'archives-borrow', label: '档案借阅' }
     ]
+  },
+  {
+    id: 'config-center-mg',
+    label: '配置中心',
+    children: [
+      { id: 'main-material', label: '主材库' },
+      { id: 'prepayment-item', label: '预付 (留) 款条目' },
+      { id: 'component-procedure', label: '构件-工序配置' }
+    ]
   }
 ]
 

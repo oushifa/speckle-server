@@ -175,12 +175,20 @@ const buildApprovalFlowHandleLink = (instanceId: string) =>
 
 const buildTaskTitle = (snapshot: InstanceSnapshot) => {
   const { instance, projectName, flowName } = snapshot
+  const formResource = getFormResource(instance.resourceId)
+  const normalizedFlowName = typeof flowName === 'string' ? flowName.trim() : ''
+
+  if (formResource?.formTable === 'quality_acceptance_forms') {
+    const titleCore = normalizedFlowName || '质量验收'
+    return projectName ? `${projectName} - ${titleCore}` : titleCore
+  }
+
   const formDataTitle =
     instance.formData && typeof instance.formData.title === 'string'
       ? instance.formData.title.trim()
       : ''
 
-  const titleCore = formDataTitle || flowName || '流程审批'
+  const titleCore = formDataTitle || normalizedFlowName || '流程审批'
   return projectName ? `${projectName} - ${titleCore}` : titleCore
 }
 

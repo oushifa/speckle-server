@@ -1245,17 +1245,10 @@ export const qualityAcceptanceRouterFactory = (): Router => {
       form.id,
       form.reviewStatus
     )
-    const formTitle =
-      normalizeQualityAcceptanceOptionalString(form.name) ||
-      normalizeQualityAcceptanceOptionalString(form.acceptancePart) ||
-      normalizeQualityAcceptanceOptionalString(form.inspectionLotNumber) ||
-      '质量验收单'
-
     const formData = {
       formTable: QUALITY_ACCEPTANCE_FORM_TABLE,
       formId: form.id,
-      projectId,
-      title: formTitle
+      projectId
     }
 
     let bindingResult
@@ -4651,6 +4644,7 @@ export const qualityAcceptanceRouterFactory = (): Router => {
           .select(
             'id',
             'name',
+            'acceptanceContent',
             'code',
             'inspectionLotNumber',
             'acceptancePart',

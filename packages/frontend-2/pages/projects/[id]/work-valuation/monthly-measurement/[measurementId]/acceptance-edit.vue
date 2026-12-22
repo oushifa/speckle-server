@@ -652,10 +652,10 @@
                           class="bg-foundation-3 text-foreground-2 border-b border-outline-3 font-semibold text-[10px]"
                         >
                           <th class="px-3 py-1.5 w-60">检验批编号-区域部位</th>
-                          <th class="px-3 py-1.5">验收名称</th>
+                          <th class="px-3 py-1.5">验收内容</th>
                           <th class="px-3 py-1.5 w-24 text-right pr-4">工程量</th>
                           <th class="px-3 py-1.5 w-24">查验人</th>
-                          <th class="px-3 py-1.5 w-32">查验日期</th>
+                          <th class="px-3 py-1.5 w-32">检查日期</th>
                           <th class="px-3 py-1.5 w-20 text-center">操作</th>
                         </tr>
                       </thead>
@@ -669,7 +669,7 @@
                             {{ formatAcceptanceLotAndPart(form) }}
                           </td>
                           <td class="px-3 py-1.5 text-[10px]">
-                            {{ form.name || '-' }}
+                            {{ form.acceptanceContent || '-' }}
                           </td>
                           <td class="px-3 py-1.5 text-right font-mono pr-4 text-[10px]">
                             {{ formatQty(form.workVolume) }}

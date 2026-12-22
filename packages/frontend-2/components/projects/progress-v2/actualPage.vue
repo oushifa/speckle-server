@@ -600,26 +600,42 @@
                     >
                       该类型未配置工序
                     </div>
-                    <select
+                    <FormSelectBase
                       v-else
-                      v-model="proc.procedureName"
+                      :model-value="getProcedureSelectValue(proc.procedureName)"
+                      :items="getProcedureSelectItems(proc.procedureName)"
+                      :name="`actual-proc-${proc.id}`"
+                      label="工序名称"
+                      :show-label="false"
                       :disabled="!actualForm.componentType"
-                      :aria-label="`第 ${idx + 1} 行工序名称`"
-                      class="h-8 w-full rounded border border-outline-3 bg-foundation px-2 text-body-xs text-foreground focus:border-primary focus:outline-none disabled:bg-foundation-page disabled:text-foreground-2 disabled:cursor-not-allowed"
+                      :placeholder="
+                        actualForm.componentType ? '请选择工序' : '请先选择构件类型'
+                      "
+                      by="value"
+                      size="base"
+                      mount-menu-on-body
+                      fit-content
+                      class="w-full"
+                      @update:model-value="onProcedureNameChange(proc, $event)"
                     >
-                      <option value="">
-                        {{
-                          actualForm.componentType ? '请选择工序' : '请先选择构件类型'
-                        }}
-                      </option>
-                      <option
-                        v-for="procOpt in getProcedureOptionsForRow(proc.procedureName)"
-                        :key="procOpt"
-                        :value="procOpt"
-                      >
-                        {{ procOpt }}
-                      </option>
-                    </select>
+                      <template #nothing-selected>
+                        <span class="block truncate text-body-xs">
+                          {{
+                            actualForm.componentType ? '请选择工序' : '请先选择构件类型'
+                          }}
+                        </span>
+                      </template>
+                      <template #something-selected="{ value }">
+                        <span class="block truncate text-body-xs text-foreground">
+                          {{ getProcedureSelectedLabel(value) }}
+                        </span>
+                      </template>
+                      <template #option="{ item }">
+                        <span class="block truncate text-body-xs">
+                          {{ (item as ProcedureSelectOption)?.label }}
+                        </span>
+                      </template>
+                    </FormSelectBase>
                   </td>
                   <td class="py-2 px-2.5">
                     <input
@@ -1450,6 +1466,66 @@ const getProcedureOptionsForRow = (currentName: string): string[] => {
     return [...configured, trimmedCurrent]
   }
   return configured
+}
+
+type ProcedureSelectOption = {
+  value: string
+  label: string
+}
+
+const getProcedureSelectItems = (currentName: string): ProcedureSelectOption[] =>
+  getProcedureOptionsForRow(currentName).map((opt) => ({
+    value: opt,
+    label: opt
+  }))
+
+const getProcedureSelectValue = (
+  currentName: string
+): ProcedureSelectOption | undefined => {
+  const trimmed = (currentName || '').trim()
+  if (!trimmed) return undefined
+  return (
+    getProcedureSelectItems(currentName).find((item) => item.value === trimmed) ?? {
+      value: trimmed,
+      label: trimmed
+    }
+  )
+}
+
+const extractProcedureOptionValue = (val: unknown): string => {
+  if (Array.isArray(val)) {
+    return extractProcedureOptionValue(val[0])
+  }
+  if (typeof val === 'string') return val
+  if (
+    val &&
+    typeof val === 'object' &&
+    'value' in val &&
+    typeof (val as { value?: unknown }).value === 'string'
+  ) {
+    return (val as { value: string }).value
+  }
+  return ''
+}
+
+const getProcedureSelectedLabel = (val: unknown): string => {
+  if (Array.isArray(val)) {
+    return getProcedureSelectedLabel(val[0])
+  }
+  if (typeof val === 'string') return val
+  if (
+    val &&
+    typeof val === 'object' &&
+    'label' in val &&
+    typeof (val as { label?: unknown }).label === 'string'
+  ) {
+    return (val as { label: string }).label
+  }
+  return ''
+}
+
+const onProcedureNameChange = (row: ActualFormProcedureRow, nextVal: unknown) => {
+  row.procedureName = extractProcedureOptionValue(nextVal)
 }
 
 const onComponentTypeChange = (nextType: string) => {

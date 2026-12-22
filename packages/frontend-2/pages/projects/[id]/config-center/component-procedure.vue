@@ -430,10 +430,6 @@ import {
   type ComponentProcedureItem
 } from '~/lib/projects/api/component-procedure'
 
-definePageMeta({
-  middleware: ['admin']
-})
-
 const route = useRoute()
 const { apiOrigin } = useRuntimeConfig().public
 const { triggerNotification } = useGlobalToast()

@@ -421,7 +421,11 @@
                 </LayoutSidebarMenuGroup>
 
                 <LayoutSidebarMenuGroup
-                  v-if="isAdmin"
+                  v-if="
+                    hasMenuPerm('main-material') ||
+                    hasMenuPerm('prepayment-item') ||
+                    hasMenuPerm('component-procedure')
+                  "
                   :class="[
                     'project-sidebar-group-wrapper',
                     isProjectSectionActive([
@@ -440,7 +444,7 @@
                     <IconSettings class="size-4 text-white" />
                   </template>
                   <NuxtLink
-                    v-if="showWorkspaceLinks"
+                    v-if="showWorkspaceLinks && hasMenuPerm('main-material')"
                     :to="projectBaseRoutePath + '/config-center/main-material'"
                     @click="isOpenMobile = false"
                   >
@@ -456,7 +460,7 @@
                     ></LayoutSidebarMenuGroupItem>
                   </NuxtLink>
                   <NuxtLink
-                    v-if="showWorkspaceLinks"
+                    v-if="showWorkspaceLinks && hasMenuPerm('prepayment-item')"
                     :to="projectBaseRoutePath + '/config-center/prepayment-item'"
                     @click="isOpenMobile = false"
                   >
@@ -472,7 +476,7 @@
                     ></LayoutSidebarMenuGroupItem>
                   </NuxtLink>
                   <NuxtLink
-                    v-if="showWorkspaceLinks"
+                    v-if="showWorkspaceLinks && hasMenuPerm('component-procedure')"
                     :to="projectBaseRoutePath + '/config-center/component-procedure'"
                     @click="isOpenMobile = false"
                   >

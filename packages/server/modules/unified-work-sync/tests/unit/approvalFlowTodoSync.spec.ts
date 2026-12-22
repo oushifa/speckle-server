@@ -127,7 +127,7 @@ describe('approvalFlowTodoSync - 固定 taskId 与终态流转', () => {
     const [item] = desiredItems
     expect(item.meta.taskId).to.equal('SPK-inst-qa-001')
     expect(item.payload.taskId).to.equal('SPK-inst-qa-001')
-    expect(item.payload.title).to.equal('南北通道工程 - 主体结构质量验收')
+    expect(item.payload.title).to.equal('南北通道工程 - 质量验收审核')
     expect(item.payload.assignee).to.equal('shiliusheng')
     expect(item.payload.reviewer).to.deep.equal([
       { user: 'shiliusheng', status: 'pending' }
@@ -141,6 +141,26 @@ describe('approvalFlowTodoSync - 固定 taskId 与终态流转', () => {
         route.includes('/flow/detail/inst-qa-001') ||
         route === '/projects/proj001/quality-acceptance/qaf001'
     )
+  })
+
+  it('quality_acceptance_forms 资源：flowName 为空时忽略 formData.title 并兜底为 质量验收', () => {
+    const snapshot = createSnapshot({
+      instance: {
+        ...createSnapshot().instance,
+        id: 'inst-qa-002',
+        projectId: 'proj001',
+        resourceType: 'FORMS',
+        resourceId: 'quality_acceptance_forms:qaf002',
+        formData: { title: '主体结构质量验收' },
+        flowSnapshot: { templateId: 'tpl-qa-001' }
+      },
+      flowName: null,
+      templateId: 'tpl-qa-001'
+    })
+
+    const { desiredItems } = buildDesiredTasks(snapshot)
+    expect(desiredItems).to.have.length(1)
+    expect(desiredItems[0].payload.title).to.equal('南北通道工程 - 质量验收')
   })
 
   it('buildRoute：quality_acceptance_forms 跳转到质量验收独立审批单页面', () => {
