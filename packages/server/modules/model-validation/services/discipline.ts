@@ -433,6 +433,7 @@ const IFC_TYPE_TO_DISCIPLINE: Record<
   ifcdistributionelement: { discipline: 'generic', zhLabel: '通用机电构件' },
   ifcflowsegment: { discipline: 'generic', zhLabel: '通用管段' },
   ifcflowfitting: { discipline: 'generic', zhLabel: '通用管件' },
+  ifcflowcontroller: { discipline: 'generic', zhLabel: '通用流量控制件' },
   ifcflowterminal: { discipline: 'generic', zhLabel: '通用末端' }
 }
 

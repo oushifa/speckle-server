@@ -82,7 +82,9 @@ describe('model-validation sourceParser @model-validation', () => {
     })
     expect(withNull.summary.reconciliation.hasSourceCounts).to.equal(false)
     expect(withNull.summary.reconciliation.totalSourceCount).to.equal(null)
-    expect(withNull.summary.reconciliation.totalResult).to.equal('仅平台统计（未提供源端）')
+    expect(withNull.summary.reconciliation.totalResult).to.equal(
+      '仅平台统计（未提供源端）'
+    )
   })
 
   it('parses IFC STEP entities across lines, comments, and quoted strings', async () => {
@@ -107,7 +109,8 @@ describe('model-validation sourceParser @model-validation', () => {
       "#40=IFCDUCTSEGMENT('ds1',$,'Duct 1',$,$,$,$,$);",
       "#50=IFCCABLECARRIERSEGMENT('ct1',$,'Tray 1',$,$,$,$,$);",
       "#60=IFCBUILDINGELEMENTPROXY('px1',$,'Proxy 1',$,$,$,$,$);",
-      "#70=IFCCARTESIANPOINT((0.,0.,0.));",
+      "#61=IFCFLOWCONTROLLER('fc1',$,'Valve 1',$,$,$,$,$);",
+      '#70=IFCCARTESIANPOINT((0.,0.,0.));',
       'ENDSEC;',
       'END-ISO-10303-21;'
     ].join('\n')
@@ -120,12 +123,13 @@ describe('model-validation sourceParser @model-validation', () => {
       water: 1, // 1 IFCPIPESEGMENT
       hvac: 1, // 1 IFCDUCTSEGMENT
       electrical: 1, // 1 IFCCABLECARRIERSEGMENT
-      generic: 1 // 1 IFCBUILDINGELEMENTPROXY
+      generic: 2 // 1 IFCBUILDINGELEMENTPROXY + 1 IFCFLOWCONTROLLER
     })
-    expect(parsed.totalPhysicalCount).to.equal(8)
+    expect(parsed.totalPhysicalCount).to.equal(9)
     expect(parsed.excludedAuxiliaryCount).to.equal(5) // project, site, building, storey, space
     expect(parsed.categoryCounts.IFCWALL).to.equal(1)
     expect(parsed.categoryCounts.IFCWALLSTANDARDCASE).to.equal(1)
+    expect(parsed.categoryCounts.IFCFLOWCONTROLLER).to.equal(1)
     expect(parsed.categoryCounts.IFCCARTESIANPOINT).to.equal(undefined)
   })
 })
